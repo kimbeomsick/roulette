@@ -6,16 +6,29 @@ const SEC = Number(process.argv[2] ?? 13) // 사람 기준 한 차례에 걸리�
 
 const seat = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, name: 'P' + i, char: i, bot: true }))
 // 정해진 상황
-const rig = (effects: CardId[], hit = true): Game => Object.assign(newGame(seat(3), rng), { effects, chambers: [hit, false], cur: 0, prev: 1 })
-let g = rig(['power']); fire(g, rng); assert.equal(g.players[0].hp, 1); assert.equal(g.effects.length, 0); assert.equal(g.chambers.length, 6)
+const rig = (effects: CardId[], hit = true): Game => Object.assign(newGame(seat(3), rng), { effects, chambers: [hit, false], owners: effects.map(() => 2), cur: 0, prev: 1, trail: [1] })
+let g = rig(['power']); fire(g, rng); assert.equal(g.players[0].hp, 1); assert.equal(g.effects.length, 0); assert.equal(g.chambers.length, 1); spin(g, rng); assert(g.reloaded); assert.equal(g.chambers.length, 6)
 g = rig(['power', 'seal'], false); fire(g, rng); assert.deepEqual(g.effects, ['power', 'seal']); assert.equal(g.players[0].hp, 3)
 g = rig(['soft']); fire(g, rng); assert.equal(g.players[0].hp, 3)
 g = rig(['reflect']); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[1].hp, 2)
 g = rig([]); g.players[0].shield = true; fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[0].shield, false)
 g = rig(['shard']); g.players[1].hp = g.players[2].hp = 1; fire(g, rng); assert.equal(alive(g).length, 3)
 g = rig(['swap']); g.players[1].hp = g.players[2].hp = 1; fire(g, rng); assert.equal(g.players[0].hp, 1)
-// 한 번 더 당기기: 살면 다음에 4장, 반사탄은 안 듣고, 차례마다 한 번뿐
-g = Object.assign(rig(['reflect'], false), { chambers: [false, true, false] }); let s = fire(g, rng); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(s.hit); assert.equal(g.players[0].hp, 2); assert.equal(g.players[0].bonus, false)
+// 실탄도 한 발씩 줄고, 실탄이 남아 있으면 이어서 쓴다
+g = Object.assign(rig([]), { chambers: [true, false, true] }); fire(g, rng); assert.deepEqual(g.chambers, [false, true]); spin(g, rng); assert(!g.reloaded); assert.equal(g.chambers.length, 2)
+const use = (g: Game, id: CardId) => { g.hand = [id]; return play(g, 0, rng) }
+// 보호막은 쓴 사람에게 바로 붙고, 총알에 붙은 효과까지 막는다
+g = rig(['magnet', 'seal']); use(g, 'shield'); assert(g.players[0].shield); assert.equal(g.effects.length, 2); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[0].magnet, 0); assert(!g.players[0].sealed && !g.players[0].shield)
+g = rig(['power', 'magnet']); use(g, 'clean'); assert.equal(g.effects.length + g.owners.length, 0); fire(g, rng); assert.equal(g.players[0].hp, 2)
+// 흡혈은 캐릭터에 붙어 있다가 남이 다칠 때 한 번 쓰인다. 체력이 가득이면 남는다
+g = rig([]); use(g, 'vampire'); assert(g.players[0].vampire); assert.equal(g.effects.length, 0); g.players[0].hp = 1; fire(g, rng); assert.equal(g.players[0].hp, 0); assert(g.players[0].vampire)
+g = rig([]); g.players[2].vampire = g.players[1].vampire = true; g.players[2].hp = 1; fire(g, rng); assert.equal(g.players[2].hp, 2); assert(!g.players[2].vampire && g.players[1].vampire)
+g = rig(['buddy']); g.players[1].hp = 2; fire(g, rng); assert.equal(g.players[2].hp, 2); assert.equal(g.players[1].hp, 2)
+g = rig([]); g.players[1].hp = 2; use(g, 'wanted'); assert.equal(g.players[2].magnet, 3)
+g = rig([]); use(g, 'pass'); assert.equal(g.chambers.length, 2); assert.equal(spin(g, rng).weights[0], 0)
+
+// 한 번 더 당기기: 살면 다음에 4장, 반사탄은 앞서 쏜 다른 사람에게 가고, 차례마다 한 번뿐
+g = Object.assign(rig(['reflect'], false), { chambers: [false, true, false] }); let s = fire(g, rng); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(s.hit); assert.equal(g.players[0].hp, 3); assert.equal(g.players[1].hp, 2); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fire(g, rng); retry(g); s = fire(g, rng); assert(g.players[0].bonus); assert(!canRetry(g, s))
 g.players[1].hp = g.players[2].hp = 0; spin(g, rng); assert.equal(g.hand.length, 4); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, true] }); assert(!canRetry(g, fire(g, rng)))
@@ -35,8 +48,9 @@ for (const n of [2, 3, 4, 5, 6, 7, 8]) {
     while (alive(g).length > 1) {
       const { winner } = spin(g, rng)
       assert(g.players[winner].hp > 0)
-      play(g, botPick(g, rng), rng)
-      shoot(g)
+      const shield = g.players.map((p) => p.shield), id = play(g, botPick(g, rng), rng)
+      assert(id !== 'shield' || !shield[winner])
+      if (id !== 'pass') shoot(g)
       assert(g.effects.length === g.owners.length)
       assert(alive(g).length >= 1 && g.players.every((p) => p.hp >= 0 && p.hp <= MAX_HP))
       if (!out && alive(g).length < n) out = g.turn
@@ -50,6 +64,7 @@ for (const n of [2, 3, 4, 5, 6, 7, 8]) {
   const q = (x: number) => { const t = turns[Math.floor(x * turns.length)]; return `${t}차례 ${(t * SEC / 60).toFixed(1)}분` }
   console.log(`${n}명 | 짧은 판 ${q(0.1)} | 보통 ${q(0.5)} | 긴 판 ${q(0.9)} | 첫 탈락 평균 ${(firstOut.reduce((a, b) => a + b) / 4000).toFixed(0)}차례 | 승률 ${(Math.min(...wins) / 40).toFixed(0)}~${(Math.max(...wins) / 40).toFixed(0)}%`)
 }
+assert.equal(newGame(seat(4), rng, 2, 5).players[0].hp, 5)
 // 실탄 비율을 직접 고른 판
 for (const rate of RATES.slice(1)) {
   const mid = [4, 8].map((n) => {
@@ -57,8 +72,9 @@ for (const rate of RATES.slice(1)) {
       const g = newGame(seat(n), rng, rate)
       assert.equal(liveCount(g), rate)
       while (alive(g).length > 1) {
-        spin(g, rng); play(g, botPick(g, rng), rng)
-        if (shoot(g).hit) assert.equal(liveCount(g), rate)
+        spin(g, rng)
+        assert(liveCount(g) > 0 && (!g.reloaded || liveCount(g) === rate))
+        if (play(g, botPick(g, rng), rng) !== 'pass') shoot(g)
         assert(g.turn < 2000)
       }
       return g.turn

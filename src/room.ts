@@ -1,27 +1,29 @@
 // 방장이 돌리는 진행 담당. 규칙(engine)과 시간을 맞추고, 바뀔 때마다 모두에게 화면 정보(View)를 보낸다.
-import { RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, type CardId, type Game, type Player, type Shot } from './engine.ts'
+import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, type CardId, type Game, type Player, type Shot } from './engine.ts'
 import { MAX_PLAYERS, net, send, type Msg } from './net.ts'
 import { THEMES } from './themes.ts'
 
-export type Phase = 'lobby' | 'spin' | 'choose' | 'aim' | 'result' | 'more' | 'over'
+export type Phase = 'lobby' | 'spin' | 'choose' | 'aim' | 'result' | 'more' | 'pass' | 'over'
 export interface Seat { id: number; name: string; char: number; bot: boolean }
 /** 화면에 필요한 전부. 어느 칸이 실탄인지는 넣지 않는다. */
 export interface View {
-  seq: number; phase: Phase; theme: number; rate: number; code: string; seats: Seat[]
+  seq: number; phase: Phase; theme: number; rate: number; hp: number; code: string; seats: Seat[]
   players: Player[]; left: number; live: number; effects: CardId[]; hand: CardId[]
   cur: number; turn: number; ms: number
   /** 한 번 더 당기는 중 */
   again: boolean
+  reloaded: boolean
+  note: string
   wheel: { weights: number[]; winner: number; stop: number } | null
   played: CardId | null; shot: Shot | null
 }
-const TIME = { spin: 3600, choose: 15000, aim: 6000, click: 1900, bang: 3600, show: 1500, more: 7000 }
+const TIME = { spin: 3600, choose: 15000, aim: 6000, click: 1900, bang: 3600, show: 1500, more: 7000, pass: 2300 }
 const BOT = { choose: 1500, aim: 1100, more: 1100 }
 export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏']
 const EMOTE_GAP = 700
 
 let phase: Phase = 'lobby'
-let theme = 0, rate = 0, seq = 0, ms = 0, timer = 0
+let theme = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
 let seats: Seat[] = []
 let g: Game | null = null
 let wheel: View['wheel'] = null, played: CardId | null = null, shot: Shot | null = null
@@ -31,9 +33,9 @@ let showEmote: (id: number, n: number) => void = () => {}
 const emotedAt = new Map<number, number>()
 
 const view = (): View => ({
-  seq, phase, theme, rate, code: net.code, seats, ms, wheel, played, shot,
+  seq, phase, theme, rate, hp, code: net.code, seats, ms, wheel, played, shot,
   players: g?.players ?? [], left: g?.chambers.length ?? 0, live: g ? liveCount(g) : 0,
-  effects: g?.effects ?? [], hand: g?.hand ?? [], cur: g?.cur ?? -1, turn: g?.turn ?? 0, again: g?.again ?? false,
+  effects: g?.effects ?? [], hand: g?.hand ?? [], cur: g?.cur ?? -1, turn: g?.turn ?? 0, again: g?.again ?? false, reloaded: g?.reloaded ?? false, note: g?.note ?? '',
 })
 function push() {
   seq++
@@ -78,7 +80,8 @@ function choose() {
 }
 function load(i: number) {
   played = play(g!, i, Math.random)
-  aim()
+  if (played === 'pass') go('pass', TIME.pass, nextSpin)
+  else aim()
 }
 function aim() {
   // 고른 카드를 크게 보여주는 동안은 시간을 더 준다.
@@ -99,6 +102,7 @@ function more() {
 }
 function dare() {
   retry(g!)
+  g!.note = ''
   played = shot = null
   aim()
 }
@@ -137,11 +141,18 @@ export function act(id: number, m: Msg) {
       me.char = n
     } else if (host && m.t === 'theme' && THEMES[Number(m.n)]) theme = Number(m.n)
     else if (host && m.t === 'rate' && RATES.includes(Number(m.n))) rate = Number(m.n)
+    else if (host && m.t === 'hp' && HPS.includes(Number(m.n))) hp = Number(m.n)
+    else if (m.t === 'name') {
+      const me = seats.find((s) => s.id === id), name = String(m.name ?? '').trim().slice(0, 8)
+      if (!me || !name) return
+      me.name = name
+      names.set(id, name)
+    }
     else if (host && m.t === 'bot') addBot()
     else if (host && m.t === 'unbot') { const i = seats.findLastIndex((s) => s.bot); if (i >= 0) seats.splice(i, 1) }
     else if (host && m.t === 'start' && seats.length > 1) {
       net.open = false
-      g = newGame(seats.map((s) => ({ ...s, name: s.name || THEMES[theme].chars[s.char].name })), Math.random, rate)
+      g = newGame(seats.map((s) => ({ ...s, name: s.name || THEMES[theme].chars[s.char].name })), Math.random, rate, hp)
       return nextSpin()
     } else return
     push()
@@ -181,6 +192,8 @@ export function openRoom(name: string, bots: number, onView: (v: View) => void, 
   }
   push()
 }
+/** 온라인 방이 열린 뒤 방 코드를 화면에 알린다. */
+export const announce = push
 export function closeRoom() {
   clearTimeout(timer)
   phase = 'lobby'
