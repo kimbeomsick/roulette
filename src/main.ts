@@ -1,5 +1,6 @@
 import './style.css'
-import { CARDS, CHAMBERS, HPS, RATES, awards, damageOf, type CardId } from './engine.ts'
+import { CARDS, CHAMBERS, HPS, RATES, awards, damageOf, type CardId, type StepId } from './engine.ts'
+import { CARD_OUT, IMPACT } from './acts.ts'
 import { MAX_PLAYERS, hostRoom, joinRoom, leaveNet, net, send, type Msg } from './net.ts'
 import { FILTERS, RES } from './retro.ts'
 import { EMOTES, act, announce, closeRoom, openRoom, type View } from './room.ts'
@@ -137,7 +138,7 @@ function lobby(v: View) {
 // ---------- 반응과 긴장감 ----------
 const layer = document.createElement('div'), dark = document.createElement('div')
 layer.id = 'emotes'
-layer.innerHTML = `<nav aria-label="반응 보내기">${EMOTES.map((e, i) => `<button data-do="emote" data-n="${i}" aria-label="${e} 보내기">${e}</button>`).join('')}</nav>`
+layer.innerHTML = `<nav aria-label="반응 보내기">${EMOTES.map((e, i) => `<button data-do="emote" data-n="${i}" aria-label="${e} 보내기">${e}</button>`).join('')}<button class="open" data-do="emotes" aria-label="반응 고르기">💬</button></nav>`
 dark.id = 'dark'
 app.before(dark)
 app.after(layer)
@@ -169,15 +170,28 @@ function tension(v: View | null) {
 }
 
 // ---------- 게임판 ----------
+const stepOf = (v: View) => (v.phase === 'fx' ? v.shot!.steps[v.step] : null)
+/** 이 화면에서 체력이 바뀌는 사람의 바뀌기 전 모습 */
+const before = (v: View, i: number) => (v.phase === 'result' || v.phase === 'fx' || (v.phase === 'aim' && v.played === 'beer') ? was?.players[i] : undefined)
+/** 지금 주인공인 사람인지 */
+function isNow(v: View, i: number) {
+  const s = stepOf(v)
+  return s ? i === s.to || (s.id === 'swap' && i === s.from) : v.phase !== 'spin' && i === v.cur
+}
+/** 체력 하트. 3D 연출에서 체력이 바뀌는 순간에 맞춰 바뀐다. */
+function pips(v: View, i: number, old?: { hp: number }) {
+  const hp = v.players[i].hp, swap = stepOf(v)?.id === 'swap'
+  return Array.from({ length: v.hp }, (_, k) => `<i class="${k < hp ? (old && k >= old.hp ? 'on gain' : 'on') : old && k < old.hp ? (swap ? 'drop' : 'lost') : ''}">♥</i>`).join('')
+}
 /** 머리 위 이름표. 자리는 stage가 매 순간 옮긴다. */
 function seat(v: View, i: number) {
   const p = v.players[i]
-  const cls = [p.hp ? '' : 'out', v.phase !== 'spin' && i === v.cur ? 'now' : '', p.id === net.slot ? 'me' : '']
-  const old = v.phase === 'result' ? was?.players[i] : undefined, diff = old ? p.hp - old.hp : 0
+  const cls = [p.hp ? '' : 'out', isNow(v, i) ? 'now' : '', p.id === net.slot ? 'me' : '']
+  const old = before(v, i), diff = old ? p.hp - old.hp : 0
   const float = diff ? `<b class="dmg ${diff > 0 ? 'up' : ''}">${diff > 0 ? '+' : '−'}${Math.abs(diff)}<i>♥</i></b>` : old?.shield && !p.shield && !diff ? '<b class="dmg up">막음!</b>' : ''
   return `<div class="seat ${cls.join(' ')}" data-i="${i}" style="--c:${THEMES[v.theme].chars[p.char].color}">
     <b class="name">${esc(p.name)}</b>
-    <span class="hp" role="img" aria-label="체력 ${p.hp}">${Array.from({ length: v.hp }, (_, k) => `<i class="${k < p.hp ? 'on' : old && k < old.hp ? 'lost' : ''}">♥</i>`).join('')}</span>${float}
+    <span class="hp" role="img" aria-label="체력 ${p.hp}">${pips(v, i, old)}</span>${float}
   </div>`
 }
 const bullet = (kind: string, cls = '') => `<svg class="round ${kind} ${cls}" viewBox="0 0 24 60" aria-hidden="true">${
@@ -202,22 +216,29 @@ function traits(p: View['players'][number]): [string, string, string][] {
     [p.vampire, '🧛', 'good', '흡혈: 다음에 남이 총에 맞아 다치면 체력 +1'],
     [p.bonus, '🃏', 'good', '배짱: 다음 차례에 카드를 4장 받는다'],
     [p.magnet, '🧲', 'bad', `자석: 돌림판 칸이 3배 (${p.magnet}바퀴 남음)`],
-    [p.sealed, '🔒', 'bad', '봉인: 다음 차례에 카드를 못 받는다'],
   ]
   return list.flatMap(([on, ...rest]) => (on ? [rest] : []))
 }
 /** 왼쪽 참가자 목록. 체력 아래에 붙은 효과를 그림으로 보여주고, 올리거나 누르면 설명이 뜬다. */
 function roster(v: View) {
-  return `<section class="info roster" aria-label="참가자">${v.players.map((p, i) => {
-    const old = v.phase === 'result' ? was?.players[i] : undefined
-    const cls = [p.hp ? '' : 'out', v.phase !== 'spin' && i === v.cur ? 'now' : '', p.id === net.slot ? 'me' : ''].join(' ')
+  return `<section class="info roster ${v.players.length > 5 ? 'many' : ''}" aria-label="참가자">${v.players.map((p, i) => {
+    const old = before(v, i)
+    const cls = [p.hp ? '' : 'out', isNow(v, i) ? 'now' : '', p.id === net.slot ? 'me' : ''].join(' ')
     const tags = p.hp ? traits(p).map(([icon, kind, text]) => `<button type="button" class="tag ${kind}" aria-label="${text}" data-tip="${text}">${icon}</button>`).join('') : ''
     return `<div class="who ${cls}" data-id="${p.id}" style="--c:${THEMES[v.theme].chars[p.char].color}">${portrait(v.theme, p.char)}<div><b>${esc(p.name)}</b>
-      <span class="hp" role="img" aria-label="체력 ${p.hp}">${Array.from({ length: v.hp }, (_, k) => `<i class="${k < p.hp ? 'on' : old && k < old.hp ? 'lost' : ''}">♥</i>`).join('')}</span><span class="count">♥${p.hp}</span>
+      <span class="hp" role="img" aria-label="체력 ${p.hp}">${pips(v, i, old)}</span><span class="count">♥${p.hp}</span>
       <div class="tags">${tags}</div></div></div>`
   }).join('')}</section>`
 }
+const STEP_CARD = (id: StepId) => (id === 'hit' ? { name: '명중', icon: '💢', kind: 'bad' } : CARDS[id])
+/** 총에 맞은 뒤 어떤 효과가 어떤 순서로 터지는지 */
+function queue(v: View) {
+  const steps = v.shot!.steps, at = v.phase === 'fx' ? v.step : -1, n = at < 0 ? 1 : steps[at].n
+  return `<section class="info fx queue ${steps.length > 4 ? 'tight' : ''}"><p class="hurt">총알 피해 <b>${n ? '♥'.repeat(n) + ` −${n}` : '없음'}</b></p>
+    <ul>${steps.map((s, i) => `<li class="${STEP_CARD(s.id).kind} ${i < at ? 'done' : i === at ? 'on' : 'wait'}"><i>${STEP_CARD(s.id).icon}</i><div><b>${STEP_CARD(s.id).name}</b>${i <= at ? `<span>${esc(s.text)}</span>` : ''}</div></li>`).join('')}</ul></section>`
+}
 function effects(v: View) {
+  if (v.phase === 'fx' || (v.phase === 'result' && v.shot!.steps.length > 1)) return queue(v)
   const n = damageOf(v.effects), ids = [...new Set(v.effects)]
   return `<section class="info fx ${ids.length > 4 ? 'tight' : ''}">
     <p class="hurt">맞으면 <b>${n ? '♥'.repeat(n) + ` −${n}` : '안 아픔'}</b></p>
@@ -234,7 +255,6 @@ const cardHtml = (id: CardId, i: number, can: boolean) =>
   `<button class="card ${CARDS[id].kind}" data-do="card" data-n="${i}" title="${CARDS[id].text}" ${can ? '' : 'disabled'}>${cardFace(id)}</button>`
 
 function shout(v: View) {
-  if (v.phase === 'over') return `<p class="big win">${esc(v.players.find((x) => x.hp > 0)!.name)} 승리!</p>`
   if (v.phase !== 'result') return ''
   return v.shot!.hit ? '<p class="big bang">빵!</p>' : '<p class="big click">찰칵…</p>'
 }
@@ -253,6 +273,12 @@ function panel(v: View) {
     const did = v.played ? `${CARDS[v.played].icon} ${CARDS[v.played].name} 장전` : v.again ? '한 번 더 당긴다!' : '카드 없이 간다'
     return `<p>${mine || v.note ? '' : `${who} · `}${v.note ? `${CARDS[v.played!].icon} ${esc(v.note)}` : did}</p>${mine ? '<button class="main fire" data-do="fire">방아쇠 당기기</button>' : '<p>숨 참는 중…</p>'}${bar}`
   }
+  const s = stepOf(v)
+  if (s) {
+    const c = STEP_CARD(s.id), trade = s.id === 'swap' ? [s.from, s.to] : []
+    return `<div class="step ${c.kind}"><i>${c.icon}</i><div><b>${c.name}</b><span>${trade.length ? '두 사람의 체력을 맞바꾼다' : esc(s.text)}</span></div></div>
+      ${trade.length ? `<div class="trades">${trade.map((i) => `<p><b>${esc(v.players[i].name)}</b> <i>♥</i>${was?.players[i].hp ?? '?'} → <i>♥</i>${v.players[i].hp}</p>`).join('')}</div>` : ''}`
+  }
   if (v.phase === 'pass') return `<p>👉 ${esc(v.note)}</p>`
   if (v.phase === 'more') {
     if (!mine) return `<p>${who}</p><p>${p.bot ? '한 번 더 당긴다!' : '한 번 더 당길까 고민 중…'}</p>${bar}`
@@ -260,11 +286,13 @@ function panel(v: View) {
     return `<p>살았다! 한 번 더 당기고 또 살면 다음 차례에 카드를 <b>4장</b> 받는다</p>
       <div class="row"><button class="main fire" data-do="more" data-n="1">한 번 더 <small>터질 확률 ${risk}%</small></button><button class="main" data-do="more" data-n="0">넘기기</button></div>${bar}`
   }
+  if (v.phase === 'result' && v.shot!.steps.length > 1) return '<p>총에 걸린 효과가 차례로 터진다</p>'
   if (v.phase === 'result') return `<div class="lines">${(v.shot!.lines.length ? v.shot!.lines : ['살았다']).map((l) => `<p>${esc(l)}</p>`).join('')}</div>`
-  return `${podium(v)}<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
+  return `<p class="win">${esc(v.players.find((x) => x.hp > 0)!.name)} 승리!</p>${podium(v)}<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
 }
 function board(v: View) {
-  return `<main class="board ${v.phase}">
+  const land = v.phase === 'fx' ? IMPACT[v.shot!.steps[v.step].id] : v.phase === 'aim' ? IMPACT.beer : 0
+  return `<main class="board ${v.phase === 'fx' ? 'steps' : v.phase}" style="--hit:${land || 700}ms;--out:${CARD_OUT}ms">
     <section class="labels">${v.players.map((_, i) => seat(v, i)).join('')}</section>
     ${v.phase === 'over' ? '' : `<div class="left">${ammo(v)}${roster(v)}</div>${effects(v)}`}
     ${(v.phase === 'aim' || v.phase === 'pass') && v.played ? `<div class="card ${CARDS[v.played].kind} loading" aria-hidden="true">${cardFace(v.played)}</div>` : ''}
@@ -305,6 +333,7 @@ function render(v: View) {
   stage.update(v, net.slot)
   tension(v)
   if (v.phase === 'result') v.shot!.hit ? sfx.bang() : sfx.click()
+  else if (v.phase === 'fx' && stepOf(v)!.id === 'swap') sfx.swap()
   else if ((v.phase === 'aim' || v.phase === 'pass') && v.played) sfx.card()
   else if (v.phase === 'over') sfx.win()
   if (fresh) tools()
@@ -343,7 +372,10 @@ document.addEventListener('click', (e) => {
       stage.setLook(look.res, look.filter)
       return tools()
     }
-    case 'emote': return tell({ t: 'emote', n })
+    case 'emotes': return void layer.firstElementChild!.classList.toggle('on')
+    case 'emote':
+      layer.firstElementChild!.classList.remove('on')
+      return tell({ t: 'emote', n })
     case 'more': return tell({ t: 'more', y: n })
     case 'copy': {
       const url = `${location.origin}${location.pathname}?room=${view!.code}`

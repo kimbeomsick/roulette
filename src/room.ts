@@ -1,9 +1,9 @@
 // 방장이 돌리는 진행 담당. 규칙(engine)과 시간을 맞추고, 바뀔 때마다 모두에게 화면 정보(View)를 보낸다.
-import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, type CardId, type Game, type Player, type Shot } from './engine.ts'
+import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, type CardId, type Game, type Player, type Shot, type StepId } from './engine.ts'
 import { MAX_PLAYERS, net, send, type Msg } from './net.ts'
 import { THEMES } from './themes.ts'
 
-export type Phase = 'lobby' | 'spin' | 'choose' | 'aim' | 'result' | 'more' | 'pass' | 'over'
+export type Phase = 'lobby' | 'spin' | 'choose' | 'aim' | 'result' | 'fx' | 'more' | 'pass' | 'over'
 export interface Seat { id: number; name: string; char: number; bot: boolean }
 /** 화면에 필요한 전부. 어느 칸이 실탄인지는 넣지 않는다. */
 export interface View {
@@ -16,8 +16,12 @@ export interface View {
   note: string
   wheel: { weights: number[]; winner: number; stop: number } | null
   played: CardId | null; shot: Shot | null
+  /** phase가 fx일 때 shot.steps에서 지금 보여주는 장면 */
+  step: number
 }
-const TIME = { spin: 3600, choose: 15000, aim: 6000, click: 1900, bang: 3600, show: 1500, more: 7000, pass: 2300 }
+const TIME = { spin: 3600, choose: 15000, aim: 6000, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
+/** 총에 맞은 뒤 카드마다 보여주는 시간. hit은 깨지는 하트 수만큼 늘어난다. */
+const STEP: Partial<Record<StepId, number>> = { reflect: 2100, power: 1900, soft: 2000, shield: 1900, hit: 1900, shard: 2300, buddy: 2600, vampire: 2300, swap: 3400, magnet: 2100 }
 const BOT = { choose: 1500, aim: 1100, more: 1100 }
 export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏']
 const EMOTE_GAP = 700
@@ -26,15 +30,24 @@ let phase: Phase = 'lobby'
 let theme = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
 let seats: Seat[] = []
 let g: Game | null = null
+let step = -1
 let wheel: View['wheel'] = null, played: CardId | null = null, shot: Shot | null = null
 const names = new Map<number, string>()
 let show: (v: View) => void = () => {}
 let showEmote: (id: number, n: number) => void = () => {}
 const emotedAt = new Map<number, number>()
 
+/** 걸린 효과 없이 그냥 맞았으면 장면을 나누지 않는다. */
+const plain = (s: Shot) => !s.hit || (s.steps.length === 1 && s.steps[0].id === 'hit')
+/** 효과를 차례로 보여주는 동안은 그 장면까지만 반영된 모습을 보낸다. */
+function shownPlayers() {
+  const list = g?.players ?? []
+  const snap = !shot ? null : phase === 'fx' ? shot.steps[step].after : phase === 'result' && !plain(shot) ? shot.before : null
+  return snap ? list.map((p, i) => ({ ...p, ...snap[i] })) : list
+}
 const view = (): View => ({
-  seq, phase, theme, rate, hp, code: net.code, seats, ms, wheel, played, shot,
-  players: g?.players ?? [], left: g?.chambers.length ?? 0, live: g ? liveCount(g) : 0,
+  seq, phase, theme, rate, hp, code: net.code, seats, ms, wheel, played, shot, step,
+  players: shownPlayers(), left: g?.chambers.length ?? 0, live: g ? liveCount(g) : 0,
   effects: g?.effects ?? [], hand: g?.hand ?? [], cur: g?.cur ?? -1, turn: g?.turn ?? 0, again: g?.again ?? false, reloaded: g?.reloaded ?? false, note: g?.note ?? '',
 })
 function push() {
@@ -89,9 +102,22 @@ function aim() {
 }
 function shoot() {
   shot = fire(g!, Math.random)
-  const wait = shot.hit ? TIME.bang : TIME.click
   botReact(shot.hit)
-  go('result', wait, () => (alive(g!).length < 2 ? go('over') : canRetry(g!, shot!) ? more() : nextSpin()))
+  if (plain(shot)) go('result', shot.hit ? TIME.bang : TIME.click, settle)
+  else go('result', TIME.freeze, () => showStep(0))
+}
+/** 총에 걸린 효과를 하나씩 보여준다. */
+function showStep(i: number) {
+  const s = shot?.steps[i]
+  if (!g || !s) return settle()
+  step = i
+  go('fx', STEP[s.id]! + (s.id === 'hit' ? s.n * 300 : 0), () => showStep(i + 1))
+}
+function settle() {
+  if (!g || !shot) return
+  if (alive(g).length < 2) go('over')
+  else if (canRetry(g, shot)) more()
+  else nextSpin()
 }
 /** 살아남은 사람에게 한 번 더 당길지 묻는다. 봇은 당길 때만 보여준다. */
 function more() {

@@ -25,6 +25,28 @@ export const sfx = {
   click: () => { tone(1800, 0.04, 'square', 0.12); tone(700, 0.05, 'square', 0.12, 500, 0.07) },
   crack: () => { tone(900, 0.06, 'square', 0.14, 300); tone(260, 0.16, 'triangle', 0.25, 90, 0.04) },
   beat: (hard: number) => { tone(62, 0.13, 'sine', 0.35 + hard * 0.4, 42); tone(54, 0.15, 'sine', 0.25 + hard * 0.3, 36, 0.16) },
+  swap: () => { tone(300, 0.5, 'triangle', 0.18, 900, 0.5); tone(900, 0.5, 'triangle', 0.14, 300, 0.5) },
+  /** 카드마다 다른 소리 */
+  fx: (id: string) => {
+    const list: Record<string, () => void> = {
+      power: () => { tone(160, 0.35, 'sawtooth', 0.16, 620); tone(90, 0.3, 'square', 0.12, 50, 0.1) },
+      soft: () => tone(260, 0.3, 'sine', 0.3, 110),
+      reflect: () => { tone(1500, 0.4, 'triangle', 0.2, 2300); tone(2600, 0.3, 'sine', 0.1, 2000, 0.05) },
+      shield: () => { tone(700, 0.35, 'triangle', 0.22, 1250); tone(1400, 0.25, 'sine', 0.12, 900, 0.06) },
+      hit: () => { tone(190, 0.22, 'square', 0.28, 50); tone(80, 0.3, 'sine', 0.45, 35) },
+      shard: () => [1900, 1500, 2300].forEach((f, i) => tone(f, 0.1, 'square', 0.08, f * 0.6, i * 0.05)),
+      buddy: () => tone(330, 1, 'sine', 0.22, 720),
+      vampire: () => [0, 0.09, 0.18, 0.27].forEach((t) => tone(1500, 0.05, 'triangle', 0.14, 900, t)),
+      magnet: () => [0, 0.14, 0.28].forEach((t) => tone(120, 0.12, 'sawtooth', 0.12, 260, t)),
+      beer: () => tone(230, 0.1, 'sine', 0.3, 420),
+      extra: () => { tone(1300, 0.05, 'square', 0.14); tone(420, 0.09, 'square', 0.14, 260, 0.05) },
+      respin: () => [0, 1, 2, 3, 4, 5, 6, 7].forEach((i) => tone(900 + i * 60, 0.03, 'square', 0.1, 900, i * 0.1)),
+      clean: () => tone(2600, 0.16, 'sawtooth', 0.035, 900),
+      wanted: () => { tone(880, 0.1, 'square', 0.12); tone(1320, 0.2, 'square', 0.12, 1320, 0.1) },
+      pass: () => tone(400, 0.5, 'triangle', 0.2, 1100),
+    }
+    ;(list[id] ?? sfx.pop)()
+  },
   pop: () => tone(520, 0.08, 'sine', 0.14, 980),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.2, f, i * 0.13)),
   bang: () => {

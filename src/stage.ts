@@ -1,5 +1,6 @@
 // 3D 무대. View를 받아 자리, 돌림판, 총, 카메라를 움직인다. 규칙은 모른다.
 import * as THREE from 'three'
+import { Acts, CARD_OUT, IMPACT, WIDE } from './acts.ts'
 import { CARDS, type CardId } from './engine.ts'
 import { MUZZLE, gunLine, loadGun } from './gun.ts'
 import { Kit, outline, paint, sealed } from './kit.ts'
@@ -10,10 +11,14 @@ import { THEMES } from './themes.ts'
 import { FLOOR, LOOKS, buildWorld } from './world.ts'
 
 const PI = Math.PI
+/** 체력 교환: 하트가 떠오르는 시간, 날아가는 시간(ms). 합이 IMPACT.swap과 같다. */
+const LIFT = 650, FLY = 1000
 const SEAT_R = 3.95, SEAT_Y = -0.85, WHEEL_R = 2.25
 const KIND = { bad: '#ff5a3c', good: '#4fd67a', odd: '#a884ff' }
 /** 총성이 가신 뒤 하트가 하나씩 깨진다. */
 const BREAK_AT = 700, BREAK_GAP = 380
+/** 세로로 든 휴대폰처럼 좁은 화면. style.css의 세로 화면 조건과 같다. */
+const narrow = () => innerWidth <= 760 && (innerHeight > 520 || innerWidth < 560)
 /** 고른 카드를 크게 보여준 뒤 총에 효과가 붙는 때 */
 const CARD_IN = 1250
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -173,20 +178,25 @@ function makePin() {
   return pin
 }
 
-/** 걸린 칸을 두르는 금색 테두리. 화면에서 고른 버튼과 같은 색이다. */
+/** 걸린 칸을 두르는 금색 테두리와 솟아오른 옆면. 화면에서 고른 버튼과 같은 색이다. */
 function sliceFrame(from: number, size: number) {
-  const path = new THREE.CurvePath<THREE.Vector3>(), n = Math.max(6, Math.ceil(size * 14))
-  const at = (r: number, a: number) => new THREE.Vector3(Math.sin(a) * r, 0.2, Math.cos(a) * r)
-  const pts = [at(0.46, from + size / 2), ...Array.from({ length: n + 1 }, (_, i) => at(WHEEL_R - 0.02, from + 0.02 + ((size - 0.04) * i) / n)), at(0.46, from + size / 2)]
-  for (let i = 1; i < pts.length; i++) path.add(new THREE.LineCurve3(pts[i - 1], pts[i]))
-  const tube = (r: number, color: string) => {
-    const m = new THREE.Mesh(new THREE.TubeGeometry(path, n * 8, r, 8), paint(color, true))
+  // 칸 모양을 사방으로 t만큼 줄인 부채꼴. t가 음수면 커진다.
+  const fan = (t: number) => {
+    const r = WHEEL_R - t, cut = Math.asin(t / r), tip = t / Math.sin(size / 2), n = Math.ceil(size * 24)
+    const at = (d: number, a: number) => new THREE.Vector2(Math.sin(a) * d, Math.cos(a) * d)
+    return [at(tip, from + size / 2), ...Array.from({ length: n + 1 }, (_, i) => at(r, from + cut + ((size - cut * 2) * i) / n))]
+  }
+  const slab = (shape: THREE.Shape, top: number, depth: number, color: string) => {
+    const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }), paint(color, true))
     m.name = 'slice'
+    m.rotation.x = PI / 2
+    m.position.y = top
     return m
   }
-  const g = new THREE.Group(), ink = tube(0.105, '#14101c')
-  ink.position.y = -0.05
-  g.add(ink, tube(0.07, '#ffd23a'))
+  const gold = new THREE.Shape(fan(0))
+  gold.holes.push(new THREE.Path(fan(0.1)))
+  const g = new THREE.Group()
+  g.add(slab(new THREE.Shape(fan(-0.045)), 0.16, 0.3, '#14101c'), slab(gold, 0.2, 0.05, '#ffd23a'))
   g.visible = false
   return g
 }
@@ -195,8 +205,10 @@ function sliceFrame(from: number, size: number) {
 interface Heart { box: THREE.Group; red: THREE.Object3D; breakAt: number; bornAt: number }
 interface Actor {
   id: number; seat: THREE.Group; model: THREE.Group; angle: number; hp: number; hurtAt: number; outAt: number
-  bubble: THREE.Mesh; shield: boolean; hearts: Heart[]; sweat: THREE.Object3D[]; face: string; winceTill: number
+  bubble: THREE.Mesh; shield: boolean; shieldAt: number; hearts: Heart[]; sweat: THREE.Object3D[]; face: string; winceTill: number
 }
+/** 상대에게 날아가는 하트 */
+interface Flyer { m: THREE.Group; from: Heart; to: Heart; t0: number }
 interface Badge { id: CardId; n: number; s: THREE.Sprite; bornAt: number }
 interface Puff { m: THREE.Object3D; spin?: number; v: THREE.Vector3; life: number; max: number; grow: number; fall: number }
 
@@ -205,6 +217,7 @@ export class Stage {
   private retro = new Retro(this.r)
   private scene = new THREE.Scene()
   private cam = new THREE.PerspectiveCamera(38, 1, 0.1, 120)
+  private gun = new THREE.Group()
   private pos = new THREE.Vector3(0, 5, 9)
   private look = new THREE.Vector3()
   private set: THREE.Object3D[] = []
@@ -213,10 +226,21 @@ export class Stage {
   private castKey = ''
   private wheel = new THREE.Group()
   private wheelKey = ''
+  private since = 0
+  private turning = { t0: 0, ms: 1, turns: 0 }
+  private acts = new Acts({
+    scene: this.scene, cam: this.cam, gun: this.gun,
+    head: (i) => this.headOf(this.cast[i]),
+    out: (i) => new THREE.Vector3(Math.sin(this.cast[i].angle), 0, Math.cos(this.cast[i].angle)),
+    burst: (...a) => this.burst(...a),
+    hurt: (i) => this.hurt(i),
+    kick: (n) => { this.kick = n },
+    twirl: (turns, ms) => { this.turning = { t0: performance.now(), ms, turns } },
+  })
+  private flyers: Flyer[] = []
   private slices: { from: number; size: number; lift: number; frame: THREE.Object3D; parts: THREE.Object3D[] }[] = []
   private spin: { from: number; end: number; t0: number; dur: number } | null = null
   private notch = 0
-  private gun = new THREE.Group()
   private kick = 0
   private pin = makePin()
   private nudge = 0
@@ -265,6 +289,13 @@ export class Stage {
   update(v: View, me: number) {
     const before = this.view
     this.view = v
+    const step = v.phase === 'fx' ? v.shot!.steps[v.step] : null
+    if (step?.id !== 'swap') this.landAll()
+    if (before?.phase !== v.phase || before.step !== v.step) {
+      this.since = performance.now()
+      this.acts.clear()
+      if (!step) this.acts.dropBullet()
+    }
     this.setTheme(v.theme)
     const people = v.phase === 'lobby' ? v.seats.map((s) => ({ ...s, hp: v.hp })) : v.players
     this.seatAll(v.theme, people, Math.max(0, people.findIndex((p) => p.id === me)), v.hp)
@@ -281,10 +312,12 @@ export class Stage {
     }
     if (v.phase === 'aim' && v.played && before?.phase !== 'aim') {
       const color = KIND[CARDS[v.played].kind]
-      setTimeout(() => this.view === v && this.burst(this.gun.position, color, 20, 2, 0.09, 1), CARD_IN)
+      setTimeout(() => this.view === v && this.burst(this.gun.position, color, 20, 2, 0.09, 1), CARD_IN + 850)
     }
     this.setBadges(v.phase === 'lobby' ? [] : v.effects)
     if (v.phase === 'result') this.fire(v)
+    if (step && (before?.phase !== 'fx' || before.step !== v.step)) step.id === 'swap' ? this.trade(v) : this.acts.step(step)
+    if ((v.phase === 'aim' || v.phase === 'pass') && v.played && before?.phase !== v.phase) this.acts.card(v.played, v.cur, v.players.findIndex((p) => p.magnet === 3))
     if (v.phase === 'over') {
       const a = this.cast[v.players.findIndex((p) => p.hp > 0)]
       if (a) for (const c of ['#ffd23a', '#ff5a8a', '#5ee0d0', '#ffffff']) this.burst(this.headOf(a).add(new THREE.Vector3(0, 0.8, 0)), c, 22, 3.6, 0.075, 3)
@@ -317,7 +350,7 @@ export class Stage {
       if (same) return same
       const s = badge(id, n)
       this.scene.add(s)
-      return { id, n, s, bornAt: now + (this.view?.phase === 'aim' ? CARD_IN : 0) }
+      return { id, n, s, bornAt: now + (this.view?.phase === 'aim' ? CARD_IN + 850 : 0) }
     })
     for (const b of old) if (!this.badges.includes(b)) {
       if (!fx.includes(b.id)) this.burst(b.s.position, KIND[CARDS[b.id].kind], 8, 2, 0.07, 0.7)
@@ -361,20 +394,25 @@ export class Stage {
         seat.position.set(Math.sin(angle) * SEAT_R, SEAT_Y, Math.cos(angle) * SEAT_R)
         seat.rotation.y = angle + PI
         this.scene.add(seat)
-        return { id: p.id, seat, model, angle, hp: full, hurtAt: 0, outAt: 0, bubble, shield: false, hearts, sweat, face: 'open', winceTill: 0 }
+        return { id: p.id, seat, model, angle, hp: full, hurtAt: 0, outAt: 0, bubble, shield: false, shieldAt: 0, hearts, sweat, face: 'open', winceTill: 0 }
       })
     }
+    const v = this.view, step = v?.phase === 'fx' ? v.shot!.steps[v.step] : null
+    const at = performance.now() + (step ? IMPACT[step.id] ?? 0 : v?.phase === 'aim' ? IMPACT.beer! : BREAK_AT)
     people.forEach((p, i) => {
       const a = this.cast[i]
       a.id = p.id
-      if (a.shield && !p.shield) this.burst(this.headOf(a), '#bfeaff', 22, 3.2, 0.08, 0.9)
+      // 보호막은 카드가 사라진 뒤에 생기고, 막을 때는 총알이 닿는 순간에 터진다.
+      if (a.shield && !p.shield) setTimeout(() => this.burst(this.headOf(a), '#bfeaff', 22, 3.2, 0.08, 0.9), at - performance.now())
+      if (a.shield !== !!p.shield) a.shieldAt = p.shield ? performance.now() + (v?.phase === 'aim' ? CARD_OUT : 0) : at
       a.shield = !!p.shield
-      if (p.hp <= 0 && a.hp > 0) a.outAt = performance.now()
+      if (p.hp <= 0 && a.hp > 0) a.outAt = at
       if (p.hp > 0) a.outAt = 0
-      a.hearts.forEach((h, n) => {
-        if (n >= p.hp && n < a.hp) h.breakAt = performance.now() + BREAK_AT + (a.hp - 1 - n) * BREAK_GAP
+      // 맞바꾸는 하트는 날아가서 바뀌므로 여기서 깨뜨리지 않는다.
+      if (step?.id !== 'swap') a.hearts.forEach((h, n) => {
+        if (n >= p.hp && n < a.hp) h.breakAt = at + (a.hp - 1 - n) * BREAK_GAP
         if (n < p.hp) {
-          if (!h.red.visible) h.bornAt = performance.now()
+          if (!h.red.visible) h.bornAt = v?.phase === 'aim' || v?.phase === 'fx' ? at : performance.now()
           h.red.visible = true
           h.breakAt = 0
         }
@@ -429,7 +467,7 @@ export class Stage {
     })
     const k = new Kit()
     k.ring('#14101c', [0, 0.1, 0], WHEEL_R, 0.07, [PI / 2, 0, 0])
-    k.tube('#ffd23a', [0, 0.16, 0], 0.42, 0.5, 0.22)
+    k.tube('#ffd23a', [0, 0.2, 0], 0.42, 0.5, 0.3)
     this.wheel.add(k.group)
   }
 
@@ -454,6 +492,56 @@ export class Stage {
     sfx.crack()
   }
 
+  /** 두 사람의 하트가 떠올라 서로 자리를 바꾼다. */
+  private trade(v: View) {
+    const { from: a, to: b } = v.shot!.steps[v.step], now = performance.now()
+    this.cast.forEach((c) => c.seat.updateMatrixWorld(true))
+    for (const [from, to] of [[a, b], [b, a]]) {
+      const mine = this.cast[from].hearts, theirs = this.cast[to].hearts
+      // 체력은 이미 바뀌었으므로 상대의 지금 체력이 내가 보내는 하트 수다.
+      mine.forEach((h, n) => {
+        h.red.visible = false
+        h.breakAt = 0
+        if (n >= v.players[to].hp) return
+        const k = new Kit()
+        k.heart('#ff3b4e', [0, 0, 0], 0.17)
+        this.scene.add(k.group)
+        this.flyers.push({ m: k.group, from: h, to: theirs[n], t0: now + n * 110 })
+      })
+    }
+  }
+  private land(f: Flyer) {
+    this.scene.remove(f.m)
+    f.to.red.visible = true
+    f.to.bornAt = performance.now() - 200
+  }
+  private landAll() {
+    this.flyers.forEach((f) => this.land(f))
+    this.flyers = []
+  }
+  private fly(now: number) {
+    const start = new THREE.Vector3(), end = new THREE.Vector3(), turn = new THREE.Quaternion(), goal = new THREE.Quaternion()
+    this.flyers = this.flyers.filter((f) => {
+      const up = Math.min(1, Math.max(0, (now - f.t0) / LIFT)), k = Math.min(1, Math.max(0, (now - f.t0 - LIFT) / FLY)), s = k * k * (3 - 2 * k)
+      f.from.box.getWorldPosition(start)
+      f.to.box.getWorldPosition(end)
+      f.from.box.getWorldQuaternion(turn)
+      f.to.box.getWorldQuaternion(goal)
+      // 서로 반대편으로 휘어 날아가서 가운데서 겹치지 않는다.
+      const side = end.clone().sub(start).setY(0).normalize().cross(new THREE.Vector3(0, 1, 0)), rise = (1 - (1 - up) ** 3) * 0.55, arc = calm ? 0 : Math.sin(s * PI)
+      f.m.position.lerpVectors(start, end, s).addScaledVector(side, arc * 0.9)
+      f.m.position.y += rise * (1 - s) + arc * 1.1
+      f.m.quaternion.copy(turn).slerp(this.cam.quaternion, Math.min(1, up * 1.2) * Math.min(1, (1 - s) * 3)).normalize()
+      if (s > 0.67) f.m.quaternion.copy(this.cam.quaternion).slerp(goal, (s - 0.67) / 0.33)
+      f.m.scale.setScalar(1 + up * 0.7 * (1 - s) + arc * 0.5)
+      if (k < 1) return true
+      this.land(f)
+      this.burst(end, '#b58cff', 7, 1.8, 0.055, 0.6)
+      sfx.pop()
+      return false
+    })
+  }
+
   private setFace(a: Actor, face: string) {
     if (a.face === face) return
     a.face = face
@@ -472,12 +560,16 @@ export class Stage {
     this.burst(nose, '#fff3a8', 10, 3.4, 0.13, 0.35)
     this.burst(nose, '#ff8a3d', 16, 2.6, 0.12, 0.5)
     this.burst(nose, '#f2eee6', 9, 0.9, 0.12, 0.75, 1.6, -0.5)
-    for (const i of shot.hurt) {
-      const a = this.cast[i]
-      a.hurtAt = now
-      a.winceTill = now + 1500
-      for (const c of ['#ffd23a', '#ffffff']) this.burst(this.headOf(a), c, 10, 3, 0.09, 0.8)
-    }
+    // 걸린 효과가 있으면 총알이 얼굴 앞에 멈추고, 효과를 하나씩 보여준 다음에 맞는다.
+    if (shot.steps.length === 1 && shot.steps[0].id === 'hit') this.hurt(v.cur)
+    else this.acts.shoot(v.cur, nose)
+  }
+  private hurt(i: number) {
+    const a = this.cast[i], now = performance.now()
+    a.hurtAt = now
+    a.winceTill = now + 1500
+    if (!calm) this.shake = Math.max(this.shake, 0.6)
+    for (const c of ['#ffd23a', '#ffffff']) this.burst(this.headOf(a), c, 10, 3, 0.09, 0.8)
   }
 
   private burst(from: THREE.Vector3, color: string, n: number, speed: number, size: number, life: number, grow = 0, fall = 4) {
@@ -499,24 +591,31 @@ export class Stage {
       [new THREE.Vector3(0, y, z).sub(look).multiplyScalar(1.3 * tall ** 0.72).add(look), look, 0.13]
     if (!v) {
       // 첫 화면은 메뉴를 뺀 나머지 자리에 맞춘다.
-      const a = calm ? 0 : Math.sin(now * 0.00015) * 0.5, far = innerWidth > 760 ? Math.max(1, 1.15 / (this.cam.aspect * 0.6)) : 1.75
-      return [new THREE.Vector3(Math.sin(a) * 9.6, 6.2, Math.cos(a) * 9.6).multiplyScalar(far), new THREE.Vector3(0, 0.2, 0), innerWidth > 760 ? 0 : 0.24]
+      const a = calm ? 0 : Math.sin(now * 0.00015) * 0.5, far = !narrow() ? Math.max(1, 1.15 / (this.cam.aspect * 0.6)) : 1.75
+      return [new THREE.Vector3(Math.sin(a) * 9.6, 6.2, Math.cos(a) * 9.6).multiplyScalar(far), new THREE.Vector3(0, 0.2, 0), !narrow() ? 0 : 0.24]
     }
     if (v.phase === 'lobby') {
       const a = calm ? 0.4 : now * 0.00012
       return [new THREE.Vector3(Math.sin(a) * 10.5, 4.6, Math.cos(a) * 10.5).multiplyScalar(Math.min(1.5, tall)), new THREE.Vector3(0, 0.3, 0), 0]
     }
     if (v.phase === 'spin') return wide(8.8, 6.6, new THREE.Vector3(0, 0, -0.35))
-    // 여럿이 다치면 한 명만 비추지 않고 넓게 잡는다.
-    if (v.phase === 'result' && v.shot!.hurt.some((i) => i !== v.cur)) return wide(5.6, 8.6, new THREE.Vector3(0, 0.3, 0))
-    const a = this.cast[v.phase === 'over' ? v.players.findIndex((p) => p.hp > 0) : v.cur]
+    // 여러 사람이 나오는 장면은 넓게, 나머지는 주인공만 가까이 비춘다.
+    const step = v.phase === 'fx' ? v.shot!.steps[v.step] : null
+    if ((step && WIDE.includes(step.id)) || this.gunAway()) return wide(7, 7.8, new THREE.Vector3(0, 0.2, -0.2))
+    const a = this.cast[v.phase === 'over' ? v.players.findIndex((p) => p.hp > 0) : step ? step.to : v.cur]
     if (!a) return wide(6, 8, new THREE.Vector3())
     const head = this.headOf(a), out = new THREE.Vector3(Math.sin(a.angle), 0, Math.cos(a.angle)), side = new THREE.Vector3(out.z, 0, -out.x)
-    const near = v.phase === 'aim' || v.phase === 'result' ? 4.7 : 5.2
+    const near = v.phase === 'aim' || v.phase === 'result' || step ? 4.7 : 5.2
     const lift = v.phase === 'choose' || v.phase === 'over' ? 0.2 : 0.13
     const pos = head.clone().addScaledVector(out, -near * tall ** 0.62).addScaledVector(side, 1.1)
     pos.y = 1.95 + (tall - 1) * 0.6
     return [pos, head.addScaledVector(side, -0.6).addScaledVector(out, -0.5).setY(0.62), lift]
+  }
+
+  /** 카드를 보여준 뒤 넘기거나 남을 겨누는 카드라서 넓게 비추는 중인지 */
+  private gunAway() {
+    const v = this.view
+    return !!v && (v.phase === 'pass' || (v.phase === 'aim' && v.played === 'wanted' && performance.now() < this.since + CARD_OUT + 1500)) && performance.now() > this.since + CARD_OUT - 150
   }
 
   private frame() {
@@ -563,7 +662,7 @@ export class Stage {
         if (over) m.position.y = Math.abs(Math.sin(t * 6)) * 0.4
       }
       // 보호막은 두르고 있는 동안 몸을 감싼다.
-      const size = Math.max(0.001, a.bubble.scale.y / 1.32 + ((a.shield && a.hp > 0 ? 1 : 0) - a.bubble.scale.y / 1.32) * (1 - Math.exp(-dt * 9)))
+      const size = Math.max(0.001, a.bubble.scale.y / 1.32 + ((a.shield === now >= a.shieldAt && a.hp > 0 ? 1 : 0) - a.bubble.scale.y / 1.32) * (1 - Math.exp(-dt * 9)))
       a.bubble.visible = size > 0.02
       a.bubble.scale.set(size * 0.98, size * 1.32, size * 0.9)
       const scared = a.hp > 0 && turn && v!.phase === 'aim'
@@ -590,7 +689,9 @@ export class Stage {
     })
 
     // 총은 평소 돌림판 가운데 누워 있다가 걸린 사람 앞으로 떠오른다.
-    const a = v && ['choose', 'aim', 'result', 'more', 'pass'].includes(v.phase) ? this.cast[v.cur] : null
+    const step = v?.phase === 'fx' ? v.shot!.steps[v.step] : null
+    const held = v && (['choose', 'aim', 'result', 'more'].includes(v.phase) || (v.phase === 'pass' && !this.gunAway()) || (step && step.to === v.cur && !WIDE.includes(step.id)))
+    const a = held ? this.cast[v.cur] : null
     if (a) {
       const out = new THREE.Vector3(Math.sin(a.angle), 0, Math.cos(a.angle)), side = new THREE.Vector3(out.z, 0, -out.x)
       this.aimGun.copy(this.headOf(a)).addScaledVector(out, -1.75).addScaledVector(side, -1.15)
@@ -604,6 +705,8 @@ export class Stage {
       this.gun.position.lerp(this.aimGun.set(0, 0.42, 0), ease)
       this.gun.rotation.set(0, this.wheel.rotation.y, PI / 2, 'YXZ')
     }
+    const twirl = Math.min(1, (now - this.turning.t0) / this.turning.ms)
+    if (twirl < 1) this.gun.rotateX(this.turning.turns * PI * 2 * twirl * (2 - twirl))
     if (this.slide) this.slide.position.z = v?.phase === 'result' && v.shot?.hit ? -0.3 * this.kick : 0
     // 걸린 효과가 있으면 총 테두리가 그 색으로 번쩍인다. 여러 색이면 돌아가며 바뀐다.
     const lit = this.badges[Math.floor(t * 1.4) % (this.badges.length || 1)]
@@ -622,6 +725,8 @@ export class Stage {
       return p.life > 0
     })
 
+    this.fly(now)
+    this.acts.frame(now, dt)
     const [pos, look, lift] = this.shotFor(now)
     this.pos.lerp(pos, ease)
     this.look.lerp(look, ease)
@@ -642,7 +747,7 @@ export class Stage {
       b.s.scale.setScalar(big * (k + Math.sin(k * PI) * 0.6))
     })
     // 아래쪽 카드 칸에 가리지 않게 장면을 위로 올린다.
-    this.cam.setViewOffset(innerWidth, innerHeight, !v && innerWidth > 760 ? innerWidth * 0.2 : v && v.phase !== 'lobby' && innerWidth > 760 ? innerWidth * -0.045 : 0, innerHeight * lift, innerWidth, innerHeight)
+    this.cam.setViewOffset(innerWidth, innerHeight, !v && !narrow() ? innerWidth * 0.2 : v && v.phase !== 'lobby' && !narrow() ? innerWidth * -0.045 : 0, innerHeight * lift, innerWidth, innerHeight)
     this.retro.render(this.scene, this.cam)
     this.placeLabels()
   }
@@ -659,7 +764,7 @@ export class Stage {
       el.classList.toggle('off', !on)
       el.style.transform = on
         ? `translate(-50%,-50%) translate(${(((p.x + 1) / 2) * innerWidth).toFixed(1)}px,${(((1 - p.y) / 2) * innerHeight).toFixed(1)}px)`
-        : ((r) => (r ? (innerWidth > 760 ? `translate(${r.right + 8}px,${r.top}px)` : `translate(${Math.min(r.left, innerWidth - 120)}px,${r.top - 44}px)`) : `translate(12px,${(innerHeight * 0.36 + off++ * 46).toFixed(0)}px)`))(beside(el.dataset.id!))
+        : ((r) => (r ? (!narrow() ? `translate(${r.right + 8}px,${r.top}px)` : `translate(${Math.min(r.left, innerWidth - 120)}px,${r.top - 44}px)`) : `translate(12px,${(innerHeight * 0.36 + off++ * 46).toFixed(0)}px)`))(beside(el.dataset.id!))
     }
     for (const el of document.querySelectorAll<HTMLElement>('.seat')) {
       const a = this.cast[Number(el.dataset.i)]
@@ -671,7 +776,7 @@ export class Stage {
       el.style.visibility = on ? '' : 'hidden'
       if (!on) continue
       const half = el.offsetWidth / 2 + 4, x = Math.min(innerWidth - half, Math.max(half, ((p.x + 1) / 2) * innerWidth))
-      el.style.transform = `translate(-50%,-100%) translate(${x.toFixed(1)}px,${Math.max(innerWidth > 760 ? 60 : 140, ((1 - p.y) / 2) * innerHeight).toFixed(1)}px)`
+      el.style.transform = `translate(-50%,-100%) translate(${x.toFixed(1)}px,${Math.max(narrow() ? 140 : innerHeight > 520 ? 60 : 44, ((1 - p.y) / 2) * innerHeight).toFixed(1)}px)`
     }
   }
 }

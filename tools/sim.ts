@@ -8,17 +8,22 @@ const seat = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, name: 
 // 정해진 상황
 const rig = (effects: CardId[], hit = true): Game => Object.assign(newGame(seat(3), rng), { effects, chambers: [hit, false], owners: effects.map(() => 2), cur: 0, prev: 1, trail: [1] })
 let g = rig(['power']); fire(g, rng); assert.equal(g.players[0].hp, 1); assert.equal(g.effects.length, 0); assert.equal(g.chambers.length, 1); spin(g, rng); assert(g.reloaded); assert.equal(g.chambers.length, 6)
-g = rig(['power', 'seal'], false); fire(g, rng); assert.deepEqual(g.effects, ['power', 'seal']); assert.equal(g.players[0].hp, 3)
+g = rig(['power', 'magnet'], false); fire(g, rng); assert.deepEqual(g.effects, ['power', 'magnet']); assert.equal(g.players[0].hp, 3)
 g = rig(['soft']); fire(g, rng); assert.equal(g.players[0].hp, 3)
 g = rig(['reflect']); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[1].hp, 2)
 g = rig([]); g.players[0].shield = true; fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[0].shield, false)
 g = rig(['shard']); g.players[1].hp = g.players[2].hp = 1; fire(g, rng); assert.equal(alive(g).length, 3)
-g = rig(['swap']); g.players[1].hp = g.players[2].hp = 1; fire(g, rng); assert.equal(g.players[0].hp, 1)
+g = rig(['swap']); g.players[1].hp = g.players[2].hp = 1; { const s = fire(g, rng); assert.equal(g.players[0].hp, 1); const t = s.steps.at(-1)!; assert.equal(t.from, 0); assert.equal(g.players[t.to].hp, 2) }
 // 실탄도 한 발씩 줄고, 실탄이 남아 있으면 이어서 쓴다
 g = Object.assign(rig([]), { chambers: [true, false, true] }); fire(g, rng); assert.deepEqual(g.chambers, [false, true]); spin(g, rng); assert(!g.reloaded); assert.equal(g.chambers.length, 2)
 const use = (g: Game, id: CardId) => { g.hand = [id]; return play(g, 0, rng) }
+// 맥주는 바로 체력을 채우고 최대 체력은 넘지 않는다
+g = rig([]); g.players[0].hp = 1; use(g, 'beer'); assert.equal(g.players[0].hp, 2); use(g, 'beer'); use(g, 'beer'); assert.equal(g.players[0].hp, 3)
+// 걸린 효과는 정해진 순서대로 한 장면씩 나오고, 마지막 장면의 상태가 실제 결과와 같다
+g = rig(['magnet', 'swap', 'buddy', 'shard', 'soft', 'power', 'power', 'reflect']); { const s = fire(g, rng); assert.deepEqual(s.steps.map((x) => x.id), ['reflect', 'power', 'soft', 'hit', 'shard', 'buddy', 'swap', 'magnet']); assert.deepEqual(s.steps.map((x) => x.n).slice(0, 4), [1, 3, 2, 2]); assert.deepEqual(s.steps.at(-1)!.after.map((p) => p.hp), g.players.map((p) => p.hp)) }
+g = rig([]); assert.deepEqual(fire(g, rng).steps.map((x) => x.id), ['hit'])
 // 보호막은 쓴 사람에게 바로 붙고, 총알에 붙은 효과까지 막는다
-g = rig(['magnet', 'seal']); use(g, 'shield'); assert(g.players[0].shield); assert.equal(g.effects.length, 2); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[0].magnet, 0); assert(!g.players[0].sealed && !g.players[0].shield)
+g = rig(['magnet', 'swap']); use(g, 'shield'); assert(g.players[0].shield); assert.equal(g.effects.length, 2); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[0].magnet, 0); assert(!g.players[0].shield)
 g = rig(['power', 'magnet']); use(g, 'clean'); assert.equal(g.effects.length + g.owners.length, 0); fire(g, rng); assert.equal(g.players[0].hp, 2)
 // 흡혈은 캐릭터에 붙어 있다가 남이 다칠 때 한 번 쓰인다. 체력이 가득이면 남는다
 g = rig([]); use(g, 'vampire'); assert(g.players[0].vampire); assert.equal(g.effects.length, 0); g.players[0].hp = 1; fire(g, rng); assert.equal(g.players[0].hp, 0); assert(g.players[0].vampire)
