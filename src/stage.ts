@@ -13,6 +13,8 @@ const SEAT_R = 3.95, SEAT_Y = -0.85, WHEEL_R = 2.25
 const KIND = { bad: '#ff5a3c', good: '#4fd67a', odd: '#a884ff' }
 /** 총성이 가신 뒤 하트가 하나씩 깨진다. */
 const BREAK_AT = 700, BREAK_GAP = 380
+/** 고른 카드를 크게 보여준 뒤 총에 효과가 붙는 때 */
+const CARD_IN = 1250
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 function lights(scene: THREE.Scene, theme: number, shadow: boolean) {
@@ -194,7 +196,8 @@ export class Stage {
       this.spin = null
     }
     if (v.phase === 'aim' && v.played && before?.phase !== 'aim') {
-      this.burst(this.gun.position, KIND[CARDS[v.played].kind], 20, 2, 0.09, 1)
+      const color = KIND[CARDS[v.played].kind]
+      setTimeout(() => this.view === v && this.burst(this.gun.position, color, 20, 2, 0.09, 1), CARD_IN)
     }
     this.setBadges(v.phase === 'lobby' ? [] : v.effects)
     if (v.phase === 'result') this.fire(v)
@@ -240,7 +243,7 @@ export class Stage {
       if (same) return same
       const s = badge(id, n)
       this.scene.add(s)
-      return { id, n, s, bornAt: now }
+      return { id, n, s, bornAt: now + (this.view?.phase === 'aim' ? CARD_IN : 0) }
     })
     for (const b of old) if (!this.badges.includes(b)) {
       if (!fx.includes(b.id)) this.burst(b.s.position, KIND[CARDS[b.id].kind], 8, 2, 0.07, 0.7)
@@ -413,7 +416,7 @@ export class Stage {
     if (!a) return wide(6, 8, new THREE.Vector3())
     const head = this.headOf(a), out = new THREE.Vector3(Math.sin(a.angle), 0, Math.cos(a.angle)), side = new THREE.Vector3(out.z, 0, -out.x)
     const near = v.phase === 'aim' || v.phase === 'result' ? 4.7 : 5.2
-    const lift = v.phase === 'choose' ? 0.2 : 0.13
+    const lift = v.phase === 'choose' || v.phase === 'over' ? 0.2 : 0.13
     const pos = head.clone().addScaledVector(out, -near * tall ** 0.62).addScaledVector(side, 1.1)
     pos.y = 1.95 + (tall - 1) * 0.6
     return [pos, head.addScaledVector(side, -0.6).addScaledVector(out, -0.5).setY(0.62), lift]
@@ -470,7 +473,7 @@ export class Stage {
     })
 
     // 총은 평소 돌림판 가운데 누워 있다가 걸린 사람 앞으로 떠오른다.
-    const a = v && ['choose', 'aim', 'result'].includes(v.phase) ? this.cast[v.cur] : null
+    const a = v && ['choose', 'aim', 'result', 'more'].includes(v.phase) ? this.cast[v.cur] : null
     if (a) {
       const out = new THREE.Vector3(Math.sin(a.angle), 0, Math.cos(a.angle)), side = new THREE.Vector3(out.z, 0, -out.x)
       this.aimGun.copy(this.headOf(a)).addScaledVector(out, -1.75).addScaledVector(side, -1.15)
@@ -518,7 +521,7 @@ export class Stage {
       b.s.position.copy(this.gun.position)
         .addScaledVector(right, ((i % 3) - (inRow - 1) / 2 - (a ? 0.35 : 0)) * big * 1.02)
         .addScaledVector(up, 0.4 + big * (0.6 + row) + (calm ? 0 : Math.sin(t * 3 + i) * 0.03))
-      const k = Math.min(1, (now - b.bornAt) / 300)
+      const k = Math.min(1, Math.max(0.001, (now - b.bornAt) / 300))
       b.s.scale.setScalar(big * (k + Math.sin(k * PI) * 0.6))
     })
     // 아래쪽 카드 칸에 가리지 않게 장면을 위로 올린다.
@@ -528,7 +531,18 @@ export class Stage {
   }
 
   private placeLabels() {
-    const p = new THREE.Vector3()
+    const p = new THREE.Vector3(), left = new THREE.Vector3(-0.95, 0, 0).applyQuaternion(this.cam.quaternion)
+    // 반응은 머리 옆에 띄우고, 그 사람이 화면에 없으면 이름과 함께 왼쪽에 모은다.
+    let off = 0
+    for (const el of document.querySelectorAll<HTMLElement>('.emote')) {
+      const a = this.cast.find((c) => c.id === Number(el.dataset.id))
+      if (a) p.copy(this.headOf(a)).add(left).setY(this.headOf(a).y + 0.75).project(this.cam)
+      const on = !!a && p.z < 1 && Math.abs(p.x) < 0.95 && Math.abs(p.y) < 0.9
+      el.classList.toggle('off', !on)
+      el.style.transform = on
+        ? `translate(-50%,-50%) translate(${(((p.x + 1) / 2) * innerWidth).toFixed(1)}px,${(((1 - p.y) / 2) * innerHeight).toFixed(1)}px)`
+        : `translate(12px,${(innerHeight * 0.36 + off++ * 46).toFixed(0)}px)`
+    }
     for (const el of document.querySelectorAll<HTMLElement>('.seat')) {
       const a = this.cast[Number(el.dataset.i)]
       if (!a) continue

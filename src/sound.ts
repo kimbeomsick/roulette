@@ -7,15 +7,15 @@ export function toggleSound() {
 }
 addEventListener('pointerdown', () => { ctx ??= new AudioContext(); void ctx.resume() })
 
-function tone(freq: number, dur: number, type: OscillatorType, vol: number, to = freq, at = 0) {
-  if (!ctx || !sound.on) return
+function tone(freq: number, dur: number, type: OscillatorType, vol: number, to = freq, at = 0, out: AudioNode | null = null) {
+  if (!ctx || (!sound.on && !out)) return
   const t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain()
   o.type = type
   o.frequency.setValueAtTime(freq, t)
   o.frequency.exponentialRampToValueAtTime(to, t + dur)
   g.gain.setValueAtTime(vol, t)
   g.gain.exponentialRampToValueAtTime(0.001, t + dur)
-  o.connect(g).connect(ctx.destination)
+  o.connect(g).connect(out ?? ctx.destination)
   o.start(t)
   o.stop(t + dur)
 }
@@ -24,6 +24,8 @@ export const sfx = {
   card: () => tone(420, 0.12, 'triangle', 0.2, 760),
   click: () => { tone(1800, 0.04, 'square', 0.12); tone(700, 0.05, 'square', 0.12, 500, 0.07) },
   crack: () => { tone(900, 0.06, 'square', 0.14, 300); tone(260, 0.16, 'triangle', 0.25, 90, 0.04) },
+  beat: (hard: number) => { tone(62, 0.13, 'sine', 0.35 + hard * 0.4, 42); tone(54, 0.15, 'sine', 0.25 + hard * 0.3, 36, 0.16) },
+  pop: () => tone(520, 0.08, 'sine', 0.14, 980),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.2, f, i * 0.13)),
   bang: () => {
     if (!ctx || !sound.on) return
@@ -37,3 +39,42 @@ export const sfx = {
     tone(160, 0.35, 'sine', 0.5, 40)
   },
 }
+
+// ---------- 배경 음악 ----------
+/** 숫자는 밑음에서 몇 반음 위인지, 점은 쉼표다. 한 칸이 8분음표. */
+const seq = (s: string) => s.trim().split(/\s+/).map((x) => (x === '.' ? null : Number(x)))
+const SONGS = [
+  { step: 0.3, root: 110, wave: 'triangle' as const, bass: seq('0 . 7 . 0 . 7 . 5 . 12 . 5 . 12 . 3 . 10 . 3 . 10 . 7 . 2 . 7 . 11 .'), lead: seq('12 . . 15 . 19 . . 17 . 15 . 12 . . . 15 . . 19 . 22 . . 19 . 23 . 19 . . .') },
+  { step: 0.24, root: 98, wave: 'sine' as const, bass: seq('0 . . . 0 . . . 8 . . . 8 . . . 3 . . . 3 . . . 10 . . . 10 . . .'), lead: seq('12 19 24 19 15 19 24 19 12 20 24 20 15 20 24 20 15 22 27 22 19 22 27 22 14 22 26 22 17 22 26 22') },
+  { step: 0.34, root: 103.8, wave: 'triangle' as const, bass: seq('0 . 7 . 7 . 0 . 7 . 7 . 5 . 12 . 12 . 7 . 11 . 11 .'), lead: seq('12 . . . 15 14 12 . . . 11 . 17 . . . 20 19 19 . 23 . 26 .') },
+]
+export const music = { on: localStorage.getItem('roulette-music') !== '0' }
+let bus: GainNode | null = null, song = 0, step = 0, nextAt = 0, quiet = false
+const level = () => (!music.on || document.hidden ? 0 : quiet ? 0.25 : 1)
+const settle = () => { if (ctx && bus) bus.gain.setTargetAtTime(level(), ctx.currentTime, 0.25) }
+export function toggleMusic() {
+  music.on = !music.on
+  localStorage.setItem('roulette-music', music.on ? '1' : '0')
+  settle()
+}
+/** 컨셉에 맞는 곡을 튼다. 방아쇠 앞에서는(hush) 작아져서 심장 소리가 들린다. */
+export function setMusic(theme: number, hush: boolean) {
+  if (theme !== song) { song = theme; step = 0 }
+  quiet = hush
+  settle()
+}
+document.addEventListener('visibilitychange', settle)
+setInterval(() => {
+  if (!ctx || ctx.state !== 'running') return
+  if (!bus) { bus = ctx.createGain(); bus.gain.value = 0; bus.connect(ctx.destination); settle() }
+  if (!music.on || document.hidden) return
+  if (nextAt < ctx.currentTime) nextAt = ctx.currentTime + 0.05
+  while (nextAt < ctx.currentTime + 0.4) {
+    const s = SONGS[song], b = s.bass[step % s.bass.length], l = s.lead[step % s.lead.length], at = nextAt - ctx.currentTime
+    const hz = (n: number) => s.root * 2 ** (n / 12)
+    if (b !== null) tone(hz(b), s.step * 1.7, 'triangle', 0.09, hz(b), at, bus)
+    if (l !== null) tone(hz(l + 12), s.step * 1.9, s.wave, 0.04, hz(l + 12), at, bus)
+    step++
+    nextAt += s.step
+  }
+}, 120)

@@ -2,7 +2,7 @@
 import type { DataConnection, Peer } from 'peerjs'
 
 export const MAX_PLAYERS = 8
-const PREFIX = 'ind-roulette-1-' // 숫자는 통신 규격 번호다. 규격이 바뀌면 올려서 옛 버전과 섞이지 않게 한다.
+const PREFIX = 'ind-roulette-2-' // 숫자는 통신 규격 번호다. 규격이 바뀌면 올려서 옛 버전과 섞이지 않게 한다.
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // 헷갈리는 글자는 뺐다.
 const TIMEOUT = 12000
 

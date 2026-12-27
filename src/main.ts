@@ -1,8 +1,8 @@
 import './style.css'
-import { CARDS, CHAMBERS, MAX_HP, damageOf, type CardId } from './engine.ts'
+import { CARDS, CHAMBERS, MAX_HP, RATES, awards, damageOf, type CardId } from './engine.ts'
 import { MAX_PLAYERS, hostRoom, joinRoom, leaveNet, net, send, type Msg } from './net.ts'
-import { act, closeRoom, openRoom, type View } from './room.ts'
-import { sfx, sound, toggleSound } from './sound.ts'
+import { EMOTES, act, closeRoom, openRoom, type View } from './room.ts'
+import { music, setMusic, sfx, sound, toggleMusic, toggleSound } from './sound.ts'
 import { Stage, portrait } from './stage.ts'
 import { THEMES } from './themes.ts'
 
@@ -30,6 +30,7 @@ function home() {
   view = null
   document.body.dataset.theme = 'salon'
   document.body.dataset.phase = 'home'
+  tension(null)
   stage.idle()
   const code = new URLSearchParams(location.search).get('room') ?? ''
   app.innerHTML = `<main class="home">
@@ -63,7 +64,7 @@ async function connect(work: () => Promise<unknown>, done: () => void) {
   busy = false
 }
 function guestReady() {
-  net.onMessage = (_from, m) => { if (m.t === 'view') render(m.v as View) }
+  net.onMessage = (_from, m) => { if (m.t === 'view') render(m.v as View); else if (m.t === 'emote') emote(Number(m.id), Number(m.n)) }
   net.onLeave = () => { leaveNet(); note = '방장이 나가서 방이 닫혔다'; home() }
   send({ t: 'hello', name: myName })
 }
@@ -82,6 +83,7 @@ function lobby(v: View) {
     <header><h2>${THEMES[v.theme].name}</h2><p>${THEMES[v.theme].desc}</p></header>
     ${v.code ? `<div class="code">방 코드 <b>${v.code}</b><button data-do="copy">초대 링크 복사</button></div>` : ''}
     <div class="themes" role="group" aria-label="컨셉">${THEMES.map((t, i) => `<button data-do="theme" data-n="${i}" aria-pressed="${i === v.theme}" ${host ? '' : 'disabled'}>${t.name}</button>`).join('')}</div>
+    <div class="rates" role="group" aria-label="실탄 비율"><b>실탄 비율</b>${RATES.map((n) => `<button data-do="rate" data-n="${n}" aria-pressed="${n === v.rate}" ${host ? '' : 'disabled'}>${n ? `${n}/${CHAMBERS}<small>${Math.round((n / CHAMBERS) * 100)}%</small>` : '자동<small>1~2발</small>'}</button>`).join('')}</div>
     <div class="chars">${THEMES[v.theme].chars.map((c, i) => {
       const s = v.seats.find((x) => x.char === i)
       const who = !s ? '' : s === mine ? '나' : s.bot ? '봇' : esc(s.name)
@@ -93,6 +95,40 @@ function lobby(v: View) {
   </main>`
 }
 
+// ---------- 반응과 긴장감 ----------
+const layer = document.createElement('div'), dark = document.createElement('div')
+layer.id = 'emotes'
+layer.innerHTML = `<nav aria-label="반응 보내기">${EMOTES.map((e, i) => `<button data-do="emote" data-n="${i}" aria-label="${e} 보내기">${e}</button>`).join('')}</nav>`
+dark.id = 'dark'
+app.before(dark)
+app.after(layer)
+function emote(id: number, n: number) {
+  const p = view?.players.find((x) => x.id === id)
+  if (!p || !EMOTES[n]) return
+  layer.querySelector(`.emote[data-id="${id}"]`)?.remove()
+  const el = document.createElement('div')
+  el.className = 'emote'
+  el.dataset.id = String(id)
+  el.innerHTML = `<div><i>${EMOTES[n]}</i><b>${esc(p.name)}</b></div>`
+  layer.append(el)
+  setTimeout(() => el.remove(), 2200)
+  sfx.pop()
+}
+let heart = 0
+/** 방아쇠 앞에서는 터질 확률만큼 화면이 어두워지고 심장이 빨리 뛴다. */
+function tension(v: View | null) {
+  clearInterval(heart)
+  const on = v?.phase === 'aim' || v?.phase === 'more', risk = on ? v!.live / v!.left : 0
+  setMusic(v?.theme ?? 0, on)
+  dark.style.opacity = on ? String(0.25 + risk * 0.75) : '0'
+  if (!on) return
+  const gap = 1050 - risk * 650
+  dark.style.setProperty('--beat', `${gap}ms`)
+  const beat = () => { if (!document.hidden) sfx.beat(risk) }
+  beat()
+  heart = window.setInterval(beat, gap)
+}
+
 // ---------- 게임판 ----------
 /** 머리 위 이름표. 자리는 stage가 매 순간 옮긴다. */
 function seat(v: View, i: number) {
@@ -100,7 +136,7 @@ function seat(v: View, i: number) {
   const cls = [p.hp ? '' : 'out', v.phase !== 'spin' && i === v.cur ? 'now' : '', p.id === net.slot ? 'me' : '']
   const old = v.phase === 'result' ? was?.players[i] : undefined, diff = old ? p.hp - old.hp : 0
   const float = diff ? `<b class="dmg ${diff > 0 ? 'up' : ''}">${diff > 0 ? '+' : '−'}${Math.abs(diff)}<i>♥</i></b>` : old?.shield && !p.shield ? '<b class="dmg up">막음!</b>' : ''
-  const marks = (p.shield ? '🛡️' : '') + (p.magnet ? '🧲' : '') + (p.sealed ? '🔒' : '')
+  const marks = (p.shield ? '🛡️' : '') + (p.magnet ? '🧲' : '') + (p.sealed ? '🔒' : '') + (p.bonus ? '🃏' : '')
   return `<div class="seat ${cls.join(' ')}" data-i="${i}" style="--c:${THEMES[v.theme].chars[p.char].color}">
     <b class="name">${esc(p.name)}</b>
     <span class="hp" role="img" aria-label="체력 ${p.hp}">${Array.from({ length: MAX_HP }, (_, k) => `<i class="${k < p.hp ? 'on' : old && k < old.hp ? 'lost' : ''}">♥</i>`).join('')}${marks}</span>${float}
@@ -142,24 +178,34 @@ function shout(v: View) {
   if (v.phase !== 'result') return ''
   return v.shot!.hit ? '<p class="big bang">빵!</p>' : '<p class="big click">찰칵…</p>'
 }
+const podium = (v: View) => `<div class="awards">${awards(v.players).map((a) => {
+  const names = a.who.slice(0, 2).map((i) => esc(v.players[i].name)).join(', ') + (a.who.length > 2 ? ` 외 ${a.who.length - 2}명` : '')
+  return `<div style="--c:${THEMES[v.theme].chars[v.players[a.who[0]].char].color}"><em>${a.title}</em>${portrait(v.theme, v.players[a.who[0]].char)}<b>${names}</b><span>${a.text}</span></div>`
+}).join('')}</div>`
 function panel(v: View) {
   const p = v.players[v.cur], mine = p?.id === net.slot, who = `<b>${esc(p?.name ?? '')}</b>`
   const bar = `<div class="bar"><i style="animation-duration:${v.ms}ms"></i></div>`
   if (v.phase === 'spin') return `<p>누가 걸릴까…</p><button data-do="skip">돌림판 건너뛰기</button>`
   if (v.phase === 'choose')
     return `<p>${mine ? '총에 넣을 카드 한 장을 골라라. 안 터지면 다음 사람에게 넘어간다' : `${who} 카드 고르는 중`}</p>
-      <div class="hand ${mine ? '' : 'watch'}">${v.hand.map((id, i) => cardHtml(id, i, mine)).join('')}</div><div class="foot">${mine ? '<button data-do="card" data-n="-1">안 넣고 넘어가기</button>' : ''}${bar}</div>`
+      <div class="hand ${mine ? '' : 'watch'} ${v.hand.length > 3 ? 'four' : ''}">${v.hand.map((id, i) => cardHtml(id, i, mine)).join('')}</div><div class="foot">${mine ? '<button data-do="card" data-n="-1">안 넣고 넘어가기</button>' : ''}${bar}</div>`
   if (v.phase === 'aim') {
-    const did = v.played ? `${CARDS[v.played].icon} ${CARDS[v.played].name} 장전` : '카드 없이 간다'
+    const did = v.played ? `${CARDS[v.played].icon} ${CARDS[v.played].name} 장전` : v.again ? '한 번 더 당긴다!' : '카드 없이 간다'
     return `<p>${mine ? '' : `${who} · `}${did}</p>${mine ? '<button class="main fire" data-do="fire">방아쇠 당기기</button>' : '<p>숨 참는 중…</p>'}${bar}`
   }
+  if (v.phase === 'more') {
+    if (!mine) return `<p>${who}</p><p>${p.bot ? '한 번 더 당긴다!' : '한 번 더 당길까 고민 중…'}</p>${bar}`
+    const risk = Math.round((v.live / v.left) * 100)
+    return `<p>살았다! 한 번 더 당기고 또 살면 다음 차례에 카드를 <b>4장</b> 받는다${v.effects.includes('reflect') ? '<br>단, 이번엔 반사탄이 듣지 않는다' : ''}</p>
+      <div class="row"><button class="main fire" data-do="more" data-n="1">한 번 더 <small>터질 확률 ${risk}%</small></button><button class="main" data-do="more" data-n="0">넘기기</button></div>${bar}`
+  }
   if (v.phase === 'result') return `<div class="lines">${(v.shot!.lines.length ? v.shot!.lines : ['살았다']).map((l) => `<p>${esc(l)}</p>`).join('')}</div>`
-  return `<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
+  return `${podium(v)}<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
 }
 function board(v: View) {
   return `<main class="board ${v.phase}">
     <section class="labels">${v.players.map((_, i) => seat(v, i)).join('')}</section>
-    ${ammo(v)}${effects(v)}
+    ${v.phase === 'over' ? '' : ammo(v) + effects(v)}
     ${v.phase === 'aim' && v.played ? `<div class="card ${CARDS[v.played].kind} loading" aria-hidden="true">${cardFace(v.played)}</div>` : ''}
     ${shout(v)}
     <section class="panel" aria-live="polite">${panel(v)}</section>
@@ -168,14 +214,14 @@ function board(v: View) {
 
 const helpHtml = () => `<div class="help" role="dialog" aria-label="게임 방법"><div>
   <h2>게임 방법</h2>
-  <ol><li>돌림판이 다음 사람을 정한다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 자기에게 방아쇠를 당긴다. 터지면 총에 쌓인 효과를 전부 받는다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>체력은 ${MAX_HP}. 마지막까지 남으면 이긴다.</li></ol>
+  <ol><li>돌림판이 다음 사람을 정한다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 자기에게 방아쇠를 당긴다. 터지면 총에 쌓인 효과를 전부 받는다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>안 터졌으면 한 번 더 당길 수 있다. 또 살면 다음 차례에 카드를 4장 받는다.</li><li>체력은 ${MAX_HP}. 마지막까지 남으면 이긴다.</li></ol>
   <ul>${(Object.keys(CARDS) as CardId[]).map((id) => `<li class="${CARDS[id].kind}"><b>${CARDS[id].icon} ${CARDS[id].name}</b> ${CARDS[id].text}</li>`).join('')}</ul>
   <button class="main" data-do="help">닫기</button></div></div>`
 
 function tools() {
   document.getElementById('tools')?.remove()
   document.querySelector('.help')?.remove()
-  document.body.insertAdjacentHTML('beforeend', `<nav id="tools"><button data-do="help">게임 방법</button><button data-do="sound" aria-pressed="${sound.on}">소리 ${sound.on ? '켜짐' : '꺼짐'}</button>${view ? '<button data-do="quit">나가기</button>' : ''}</nav>${help ? helpHtml() : ''}`)
+  document.body.insertAdjacentHTML('beforeend', `<nav id="tools"><button data-do="help">게임 방법</button><button data-do="sound" aria-pressed="${sound.on}" aria-label="효과음" title="효과음">${sound.on ? '🔊' : '🔇'}</button><button data-do="music" class="${music.on ? '' : 'mute'}" aria-pressed="${music.on}" aria-label="배경 음악" title="배경 음악">🎵</button>${view ? '<button data-do="quit">나가기</button>' : ''}</nav>${help ? helpHtml() : ''}`)
 }
 
 function render(v: View) {
@@ -186,6 +232,7 @@ function render(v: View) {
   document.body.dataset.phase = v.phase
   app.innerHTML = v.phase === 'lobby' ? lobby(v) : board(v)
   stage.update(v, net.slot)
+  tension(v)
   if (v.phase === 'result') v.shot!.hit ? sfx.bang() : sfx.click()
   else if (v.phase === 'aim' && v.played) sfx.card()
   else if (v.phase === 'over') sfx.win()
@@ -197,18 +244,21 @@ document.addEventListener('click', (e) => {
   if (!b) return
   const n = Number(b.dataset.n)
   switch (b.dataset.do) {
-    case 'solo': saveName(); leaveNet(); return openRoom(myName, 5, render)
-    case 'host': return void connect(hostRoom, () => openRoom(myName, 0, render))
+    case 'solo': saveName(); leaveNet(); return openRoom(myName, 5, render, emote)
+    case 'host': return void connect(hostRoom, () => openRoom(myName, 0, render, emote))
     case 'quit': quit(); return tools()
     case 'help': help = !help; return tools()
     case 'sound': toggleSound(); return tools()
+    case 'music': toggleMusic(); return tools()
+    case 'emote': return tell({ t: 'emote', n })
+    case 'more': return tell({ t: 'more', y: n })
     case 'copy': {
       const url = `${location.origin}${location.pathname}?room=${view!.code}`
       navigator.clipboard.writeText(url).then(() => (b.textContent = '복사했다'), () => prompt('이 주소를 보내라', url))
       return
     }
     case 'card': return tell({ t: 'card', i: n })
-    case 'theme': case 'char': return tell({ t: b.dataset.do, n })
+    case 'theme': case 'char': case 'rate': return tell({ t: b.dataset.do, n })
     default: return tell({ t: b.dataset.do! })
   }
 })
