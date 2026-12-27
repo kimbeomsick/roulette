@@ -9,6 +9,13 @@
     "preview": "vite preview",
     "sim": "node tools/sim.ts"
   },
-  "dependencies": { "peerjs": "^1.5.5" },
-  "devDependencies": { "typescript": "^7.1.2", "vite": "^8.4.6" }
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
 }

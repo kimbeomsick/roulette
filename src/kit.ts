@@ -1,0 +1,136 @@
+// 3D 모양을 만드는 도구. 만화 같은 명암과 검은 외곽선이 자동으로 붙는다. 같은 모양과 색은 돌려쓴다.
+import * as THREE from 'three'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+
+const INK = '#14101c'
+const steps = new THREE.DataTexture(new Uint8Array([120, 190, 255]), 3, 1, THREE.RedFormat)
+steps.needsUpdate = true
+const mats = new Map<string, THREE.Material>()
+const geos = new Map<string, THREE.BufferGeometry>()
+export function paint(color: string, glow = false): THREE.Material {
+  const key = color + glow
+  if (!mats.has(key)) mats.set(key, glow ? new THREE.MeshBasicMaterial({ color }) : new THREE.MeshToonMaterial({ color, gradientMap: steps }))
+  return mats.get(key)!
+}
+export const toon = (o: THREE.MeshToonMaterialParameters) => new THREE.MeshToonMaterial({ ...o, gradientMap: steps })
+/** 모양을 살짝 부풀려 뒷면만 그리는 외곽선 */
+export function outline(color: string, thick: number) {
+  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide })
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `vec3 transformed = position + normalize(normal) * ${thick.toFixed(4)};`)
+  }
+  m.customProgramCacheKey = () => 'outline' + thick
+  return m
+}
+const hull = outline(INK, 0.028)
+
+/** 하트. 깨질 때 쓰는 왼쪽(-1), 오른쪽(1) 조각도 같은 모양에서 나온다. */
+function heartGeo(r: number, part: number) {
+  const s = new THREE.Shape(), curve = (x: number) => {
+    s.bezierCurveTo(x * 0.5, -0.5, x, -0.1, x, 0.35)
+    s.bezierCurveTo(x, 0.95, x * 0.25, 1.05, 0, 0.5)
+  }
+  s.moveTo(0, -0.95)
+  if (part) {
+    curve(part)
+    for (const [x, y] of [[0.16, 0.2], [-0.14, -0.1], [0.12, -0.45]]) s.lineTo(x, y)
+  } else {
+    curve(-1)
+    s.bezierCurveTo(0.25, 1.05, 1, 0.95, 1, 0.35)
+    s.bezierCurveTo(1, -0.1, 0.5, -0.5, 0, -0.95)
+  }
+  return new THREE.ExtrudeGeometry(s, { depth: 0.3, bevelSize: 0.1, bevelThickness: 0.12, bevelSegments: 2, curveSegments: 10 }).translate(0, 0, -0.15).scale(r, r, r)
+}
+function geo(key: string, make: () => THREE.BufferGeometry) {
+  if (!geos.has(key)) geos.set(key, make())
+  return geos.get(key)!
+}
+/** 점을 합쳐서 모서리에서도 벌어지지 않는 외곽선용 모양 */
+export function sealed(g: THREE.BufferGeometry) {
+  const bare = new THREE.BufferGeometry().setAttribute('position', g.attributes.position.clone())
+  if (g.index) bare.setIndex(g.index.clone())
+  const out = mergeVertices(bare, 1e-3)
+  out.computeVertexNormals()
+  return out
+}
+type V3 = [number, number, number]
+
+export class Kit {
+  group = new THREE.Group()
+  glow = false
+  line = true
+  private put(g: THREE.BufferGeometry, color: string, p: V3, r: V3 = [0, 0, 0], shell = g) {
+    const m = new THREE.Mesh(g, paint(color, this.glow))
+    m.position.set(...p)
+    m.rotation.set(...r)
+    m.castShadow = !this.glow
+    m.receiveShadow = !this.glow
+    if (this.line) m.add(new THREE.Mesh(shell, hull))
+    this.group.add(m)
+    return m
+  }
+  /** 공. 크기를 셋 주면 찌그러진 공 */
+  ball(color: string, p: V3, r: number | V3, rot?: V3) {
+    const s: V3 = typeof r === 'number' ? [r, r, r] : r
+    return this.put(geo('s' + s, () => new THREE.SphereGeometry(1, 28, 20).scale(...s)), color, p, rot)
+  }
+  box(color: string, p: V3, s: V3, rot?: V3) {
+    return this.put(geo('b' + s, () => new RoundedBoxGeometry(...s, 3, Math.min(...s) * 0.22)), color, p, rot)
+  }
+  /** 원기둥. 위 반지름을 0으로 하면 뿔 */
+  tube(color: string, p: V3, top: number, bottom: number, h: number, rot?: V3, sides = 24) {
+    return this.put(geo(`c${top},${bottom},${h},${sides}`, () => new THREE.CylinderGeometry(top, bottom, h, sides)), color, p, rot)
+  }
+  ring(color: string, p: V3, r: number, thick: number, rot?: V3, arc = Math.PI * 2) {
+    return this.put(geo(`t${r},${thick},${arc}`, () => new THREE.TorusGeometry(r, thick, 10, 28, arc)), color, p, rot)
+  }
+  rock(color: string, p: V3, r: number, rot?: V3) {
+    return this.put(geo('r' + r, () => new THREE.DodecahedronGeometry(r)), color, p, rot)
+  }
+  heart(color: string, p: V3, r: number, part = 0) {
+    const g = geo(`h${r},${part}`, () => heartGeo(r, part))
+    return this.put(g, color, p, undefined, geo(`hs${r},${part}`, () => sealed(g)))
+  }
+  /** 외곽선 없이 그린다. 입이나 무늬처럼 작은 것에 쓴다. */
+  plain(work: () => void) { this.line = false; work(); this.line = true }
+  lit(work: () => void) { this.glow = true; this.line = false; work(); this.glow = false; this.line = true }
+
+  // ---- 얼굴에 자주 쓰는 것 ----
+  body(color: string) {
+    this.ball(color, [0, 0.5, 0], [0.58, 0.66, 0.46])
+    for (const x of [-1, 1]) this.ball(color, [x * 0.6, 0.86, 0.62], 0.15)
+  }
+  head(color = '#f3c39b') { this.ball(color, [0, 1.42, 0], 0.5) }
+  /** 평소엔 동그란 눈, 방아쇠를 당길 때는 > <, 탈락하면 X. 안경처럼 눈을 가리는 게 있으면 mark에 그 위에 그릴 색을 준다. */
+  eyes(x: number, y: number, z: number, r = 0.075, color = INK, mark = '') {
+    const open = new THREE.Group(), out = new THREE.Group(), wince = new THREE.Group(), home = this.group
+    open.name = 'open'
+    out.name = 'out'
+    wince.name = 'wince'
+    out.visible = wince.visible = false
+    const ink = mark || color, front = z + (mark ? 0.11 : 0.03)
+    this.line = false
+    for (const s of [-1, 1]) {
+      this.group = open
+      this.glow = color !== INK
+      this.ball(color, [s * x, y, z], [r, r * 1.25, r * 0.7])
+      this.glow = true
+      this.ball('#ffffff', [s * x + r * 0.3, y + r * 0.45, z + r * 0.6], r * 0.32)
+      this.group = out
+      for (const t of [-1, 1]) this.box(ink, [s * x, y, front], [0.24, 0.06, 0.06], [0, 0, (t * Math.PI) / 4])
+      this.group = wince
+      for (const t of [-1, 1]) this.box(ink, [s * x, y + t * 0.058, front + 0.01], [0.25, 0.065, 0.065], [0, 0, s * t * 0.55])
+    }
+    this.glow = false
+    this.line = true
+    this.group = home
+    home.add(open, out, wince)
+  }
+  mouth(y: number, z: number, w = 0.13, up = true) {
+    this.plain(() => this.ring(INK, [0, y, z], w, 0.025, [0, 0, up ? Math.PI : 0], Math.PI))
+  }
+  dash(p: V3, w: number, rot = 0, color = INK) {
+    this.plain(() => this.box(color, p, [w, 0.055, 0.055], [0, 0, rot]))
+  }
+}

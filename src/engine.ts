@@ -38,6 +38,11 @@ export interface Game {
 }
 export interface Shot { hit: boolean; hurt: number[]; lines: string[] }
 export type Rng = () => number
+/** 지금 총에 맞으면 깎이는 체력 */
+export function damageOf(fx: CardId[]) {
+  const count = (id: CardId) => fx.filter((x) => x === id).length
+  return Math.min(MAX_HP, Math.max(0, 1 + count('power') - count('soft')))
+}
 
 const pick = <T>(list: T[], rng: Rng) => list[Math.floor(rng() * list.length)]
 function shuffle<T>(list: T[], rng: Rng) {
@@ -123,14 +128,13 @@ export function fire(g: Game, rng: Rng): Shot {
     return shot
   }
   const fx = g.effects
-  const count = (id: CardId) => fx.filter((x) => x === id).length
   let target = shooter
   if (fx.includes('reflect') && g.prev !== shooter && g.players[g.prev]?.hp > 0) {
     target = g.prev
     shot.lines.push(`반사! ${g.players[target].name}에게 튕겼다`)
   }
   const victim = g.players[target]
-  const n = Math.min(MAX_HP, Math.max(0, 1 + count('power') - count('soft')))
+  const n = damageOf(fx)
   if (!n) shot.lines.push('솜탄이라 아프지 않다')
   if (damage(victim, n, shot.lines)) shot.hurt.push(target)
 

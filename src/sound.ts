@@ -23,6 +23,7 @@ export const sfx = {
   tick: () => tone(1100, 0.03, 'square', 0.04),
   card: () => tone(420, 0.12, 'triangle', 0.2, 760),
   click: () => { tone(1800, 0.04, 'square', 0.12); tone(700, 0.05, 'square', 0.12, 500, 0.07) },
+  crack: () => { tone(900, 0.06, 'square', 0.14, 300); tone(260, 0.16, 'triangle', 0.25, 90, 0.04) },
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.2, f, i * 0.13)),
   bang: () => {
     if (!ctx || !sound.on) return
