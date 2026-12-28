@@ -113,6 +113,7 @@ body:is([data-phase=home],[data-phase=lobby]) #emotes{display:none}
 .watch{font-size:12px}.watch .card{height:8.9em}.watch .card span{display:none}.watch .card b{font-size:1.2em}
 .loading{position:absolute;left:50%;top:44%;font-size:clamp(20px,3.7vh,30px);animation:insert 1.5s both;pointer-events:none;z-index:4}
 @keyframes insert{0%{transform:translate(-50%,40%) scale(.4) rotate(-8deg);opacity:0}14%{transform:translate(-50%,-50%) scale(1.1);opacity:1}20%,80%{transform:translate(-50%,-50%);opacity:1}100%{transform:translate(60%,-90%) scale(.08) rotate(160deg);opacity:0}}
+.loading.reel{animation:none;transform:translate(-50%,-50%)}.loading.reel.got{animation:got .4s both}@keyframes got{0%{transform:translate(-50%,-50%) scale(1)}40%{transform:translate(-50%,-50%) scale(1.22)}100%{transform:translate(-50%,-50%) scale(1)}}
 @keyframes show{0%,85%{transform:translate(-50%,-50%);opacity:1}100%{transform:translate(-50%,-50%);opacity:0}}
 .bar{width:min(420px,80vw);height:7px;border-radius:4px;background:var(--ink);overflow:hidden}.bar i{display:block;height:100%;background:var(--hot);transform-origin:left;animation:drain linear forwards}@keyframes drain{to{transform:scaleX(0)}}
 .lines{font-size:19px}
@@ -160,4 +161,4 @@ body:is([data-phase=home],[data-phase=lobby]) #emotes{display:none}
   #emotes nav:not(.on) button:not(.open){display:none}#emotes nav .open{display:block;order:9}#emotes nav{gap:4px}#emotes nav button{width:40px;height:40px;font-size:20px}
   .go{position:fixed;z-index:3;left:0;right:0;bottom:0;padding:16px 14px 10px;background:linear-gradient(transparent,var(--ink) 45%)}.go button{max-width:520px;font-size:20px;padding:11px}
 }
-@media (prefers-reduced-motion:reduce){*:not(.bar i){animation-duration:.01ms!important;animation-iteration-count:1!important}.card.loading{animation:show 1.5s both!important}}
+@media (prefers-reduced-motion:reduce){*:not(.bar i){animation-duration:.01ms!important;animation-iteration-count:1!important}.card.loading{animation:show 1.5s both!important}.card.loading.reel{animation:none!important}}

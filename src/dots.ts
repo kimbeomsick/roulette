@@ -18,6 +18,12 @@ export const DOTS = {
   ooh: ['.kkk.', 'kkkkk', 'kkkkk', 'kkkkk', 'kkkkk', '.kkk.'],
   laugh: ['kkkkkkkkk', 'kdddddddk', '.kdtttdk.', '..kkkkk..'],
   ring: ['.ddd.', 'd...d', 'd...d', '.ddd.'],
+  n0: ['###', '#.#', '#.#', '#.#', '###'],
+  n1: ['.#.', '##.', '.#.', '.#.', '###'],
+  n2: ['###', '..#', '###', '#..', '###'],
+  n3: ['###', '..#', '.##', '..#', '###'],
+  crown: ['k..k..k', 'kk.k.kk', 'kkkkkkk', 'kkkkkkk', '.......', 'kkkkkkk'],
+  skull: ['.kkkkk.', 'kkkkkkk', 'k..k..k', 'kkkkkkk', '.kk.kk.', '.k.k.k.'],
   lantern: ['y.........y', 'yy.......yy', '.yyyyyyyyy.', '..yy.y.yy..', '...y...y...'],
 }
 const INKS: Record<string, string> = { k: '#14101c', w: '#f4f1fa', r: '#e0404a', p: '#5a3a66', d: '#8a1226', t: '#ff7f8e', y: '#ffe14d' }

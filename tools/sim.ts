@@ -1,6 +1,6 @@
 // 봇끼리 수천 판을 돌려 규칙이 깨지지 않는지, 한 판이 얼마나 걸리는지 본다.
 import assert from 'node:assert/strict'
-import { RATES, alive, awards, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
+import { CARDS, RATES, alive, awards, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, play, retry, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
 const rng = Math.random
 const SEC = Number(process.argv[2] ?? 13) // 사람 기준 한 차례에 걸리는 초
 
@@ -24,8 +24,29 @@ g = Object.assign(rig([]), { chambers: [true, false, true] }); fire(g, rng); ass
 const use = (g: Game, id: CardId) => { g.hand = [id]; return play(g, 0, rng) }
 // 맥주는 바로 체력을 채우고 최대 체력은 넘지 않는다
 g = rig([]); g.players[0].hp = 1; use(g, 'beer'); assert.equal(g.players[0].hp, 2); use(g, 'beer'); use(g, 'beer'); assert.equal(g.players[0].hp, 3)
+// 건배는 살아 있는 사람만, 최대 체력까지만 채운다
+g = rig([]); g.players[0].hp = 1; g.players[1].hp = 0; use(g, 'toast'); assert.deepEqual(g.players.map((p) => p.hp), [2, 0, 3])
+// 소매치기는 내가 안 가진 것만, 살아 있는 사람에게서 훔친다
+g = rig([]); g.players[1].shield = true; use(g, 'thief'); assert(g.players[0].shield && !g.players[1].shield)
+g = rig([]); g.players[0].shield = g.players[1].shield = g.players[2].vampire = true; use(g, 'thief'); assert(g.players[0].vampire && !g.players[2].vampire && g.players[1].shield)
+for (let k = 0; k < 300; k++) { g = rig([]); g.players[1].hp = 2; g.prev = -1; spin(g, rng); assert(!g.hand.includes('thief')); if (g.cur !== 1) assert(!g.hand.includes('toast')) }
 // 걸린 효과는 정해진 순서대로 한 장면씩 나오고, 마지막 장면의 상태가 실제 결과와 같다
 g = rig(['magnet', 'swap', 'buddy', 'shard', 'soft', 'power', 'power', 'reflect']); { const s = fire(g, rng); assert.deepEqual(s.steps.map((x) => x.id), ['reflect', 'power', 'soft', 'hit', 'shard', 'buddy', 'swap', 'magnet']); assert.deepEqual(s.steps.map((x) => x.n).slice(0, 4), [1, 3, 2, 2]); assert.deepEqual(s.steps.at(-1)!.after.map((p) => p.hp), g.players.map((p) => p.hp)) }
+// 동전: 앞면이면 넘어가고, 뒷면이면 실탄이 1발 는다
+g = rig([]); g.hand = ['coin']; play(g, 0, () => 0.1); assert(g.skip && g.drawn === 'heads'); assert.equal(liveCount(g), 1); spin(g, rng); assert(!g.skip && !g.drawn)
+g = rig([]); g.hand = ['coin']; play(g, 0, () => 0.9); assert(!g.skip && g.drawn === 'tails'); assert.equal(liveCount(g), 2)
+// 보험: 터지면 0, 안 터지면 −1, 한 발에만 걸리고, 반사된 총알은 보험이 없는 사람이 그대로 맞는다
+g = rig(['power']); use(g, 'insure'); { const s = fire(g, rng); assert.equal(g.players[0].hp, 3); assert.deepEqual(s.steps.map((x) => x.id), ['power', 'insure']); assert(!g.insured) }
+g = rig([], false); use(g, 'insure'); { const s = fire(g, rng); assert.equal(g.players[0].hp, 2); assert.deepEqual(s.steps.map((x) => x.id), ['insure']); assert.equal(s.before[0].hp, 3) }
+g = rig(['reflect']); use(g, 'insure'); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[1].hp, 2)
+g = rig([]); use(g, 'insure'); g.players[0].shield = true; fire(g, rng); assert(g.players[0].shield)
+// 랜덤카드: 뽑힌 카드가 직접 쓴 것과 똑같이 적용되고, 뽑기 카드는 나오지 않는다
+for (let k = 0; k < 500; k++) { g = rig([]); g.players[0].hp = 2; use(g, 'random'); const got = g.drawn as CardId; assert(got && got !== 'random' && got !== 'coin'); assert.equal(g.hand.length, 0); assert.equal(g.skip, got === 'pass'); assert.deepEqual(g.effects, CARDS[got].now ? [] : [got]) }
+for (let k = 0; k < 500; k++) { g = rig([]); g.players.forEach((p) => { p.hp = 1 }); spin(g, rng); assert(!g.hand.includes('insure')) }
+// 도박탄은 0~3이 고르게 나오고, 강장탄과 솜탄은 나온 눈에 더하고 뺀다
+{ const seen = new Set<number>(); for (let k = 0; k < 400; k++) { g = Object.assign(rig(['dice']), { hp: 5 }); g.players[0].hp = 5; const s = fire(g, rng); assert.equal(s.steps[0].id, 'dice'); assert.equal(5 - g.players[0].hp, s.steps[0].n); assert.equal(s.steps.length, s.steps[0].n ? 2 : 1); seen.add(s.steps[0].n) } assert.deepEqual([...seen].sort(), [0, 1, 2, 3]) }
+g = rig(['dice', 'power', 'soft', 'soft']); { const s = fire(g, () => 0.99); assert.deepEqual(s.steps.map((x) => [x.id, x.n]), [['dice', 3], ['power', 4], ['soft', 2], ['hit', 2]]) }
+assert.deepEqual([damageOf([]), damageOf(['soft']), damageOf(['dice']), damageOf(['dice', 'power'])], [[1, 1], [0, 0], [0, 3], [1, 4]])
 g = rig([]); assert.deepEqual(fire(g, rng).steps.map((x) => x.id), ['hit'])
 // 보호막은 쓴 사람에게 바로 붙고, 총알에 붙은 효과까지 막는다
 g = rig(['magnet', 'swap']); use(g, 'shield'); assert(g.players[0].shield); assert.equal(g.effects.length, 2); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[0].magnet, 0); assert(!g.players[0].shield)
@@ -69,7 +90,8 @@ for (const n of [2, 3, 4, 5, 6, 7, 8]) {
       assert(g.players[winner].hp > 0)
       const shield = g.players.map((p) => p.shield), id = play(g, botPick(g, rng), rng)
       assert(id !== 'shield' || !shield[winner])
-      if (id !== 'pass') shoot(g)
+      if (!g.skip) shoot(g)
+      assert(id !== 'pass' || g.skip)
       assert(g.effects.length === g.owners.length)
       assert(g.players.every((p) => p.hp >= 0 && p.hp <= MAX_HP))
       if (!out && alive(g).length < n) out = g.turn
@@ -93,7 +115,8 @@ for (const rate of RATES.slice(1)) {
       while (alive(g).length > 1) {
         spin(g, rng)
         assert(liveCount(g) > 0 && (!g.reloaded || liveCount(g) === rate))
-        if (play(g, botPick(g, rng), rng) !== 'pass') shoot(g)
+        play(g, botPick(g, rng), rng)
+        if (!g.skip) shoot(g)
         assert(g.turn < 2000)
       }
       return g.turn

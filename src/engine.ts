@@ -11,7 +11,7 @@ export const MAX_STREAK = 3
 /** 방장이 고르는 실탄 수. 0은 사람 수에 맞춰 1~2발로 자동 */
 export const RATES = [0, 1, 2, 3, 4, 5]
 
-export type CardId = 'power' | 'extra' | 'shard' | 'magnet' | 'soft' | 'shield' | 'reflect' | 'swap' | 'respin' | 'clean' | 'vampire' | 'buddy' | 'wanted' | 'pass' | 'beer'
+export type CardId = 'power' | 'extra' | 'shard' | 'magnet' | 'soft' | 'shield' | 'reflect' | 'swap' | 'respin' | 'clean' | 'vampire' | 'buddy' | 'wanted' | 'pass' | 'beer' | 'dice' | 'toast' | 'thief' | 'coin' | 'insure' | 'random'
 export interface Card { name: string; icon: string; kind: 'bad' | 'good' | 'odd'; text: string; now?: boolean; stack?: boolean; /** 셋 이상 살아 있을 때만 나온다. */ party?: boolean }
 export const CARDS: Record<CardId, Card> = {
   power: { name: '강장탄', icon: '💥', kind: 'bad', text: '맞으면 피해 +1', stack: true },
@@ -19,7 +19,7 @@ export const CARDS: Record<CardId, Card> = {
   shard: { name: '파편탄', icon: '✴️', kind: 'bad', text: '맞으면 다른 한 명도 피해 1 (탈락 가능)' },
   magnet: { name: '자석탄', icon: '🧲', kind: 'bad', text: '맞은 사람은 3바퀴 동안 돌림판 칸이 3배' },
   beer: { name: '맥주', icon: '🍺', kind: 'good', text: '지금 바로 마시고 내 체력 +1', now: true },
-  soft: { name: '솜탄', icon: '🧸', kind: 'good', text: '맞아도 피해 −1' },
+  soft: { name: '솜탄', icon: '🧸', kind: 'good', text: '실탄을 맞아도 피해 0 (강장탄·도박탄과 겹치면 −1)' },
   shield: { name: '보호막', icon: '🛡️', kind: 'good', text: '나에게 오는 총알을 1발 막는다', now: true },
   reflect: { name: '반사탄', icon: '🪞', kind: 'odd', text: '맞으면 직전에 쏜 다른 사람이 대신 맞는다' },
   swap: { name: '뒤바꿈탄', icon: '🔀', kind: 'odd', text: '맞고 살아남으면 무작위 한 명과 체력을 바꾼다' },
@@ -29,7 +29,15 @@ export const CARDS: Record<CardId, Card> = {
   buddy: { name: '길동무탄', icon: '👻', kind: 'bad', text: '맞으면 체력이 제일 많은 다른 사람도 피해 1 (탈락 가능)', party: true },
   wanted: { name: '지명수배', icon: '🎯', kind: 'odd', text: '나 말고 체력 1등의 돌림판 칸이 3바퀴 동안 3배', now: true, party: true },
   pass: { name: '떠넘기기', icon: '👉', kind: 'good', text: '이번엔 쏘지 않고 다음 사람에게 총을 넘긴다', now: true, party: true },
+  dice: { name: '도박탄', icon: '🎲', kind: 'odd', text: '맞으면 피해가 0~3 중 무작위' },
+  toast: { name: '건배', icon: '🍻', kind: 'good', text: '지금 바로 살아 있는 모두 체력 +1', now: true },
+  thief: { name: '소매치기', icon: '🧤', kind: 'good', text: '무작위 한 명의 보호막이나 흡혈을 빼앗는다', now: true },
+  coin: { name: '동전 던지기', icon: '🪙', kind: 'odd', text: '앞면이면 안 쏘고 넘긴다. 뒷면이면 실탄 +1', now: true },
+  insure: { name: '보험', icon: '📜', kind: 'odd', text: '이번에 터지면 내 피해 0. 안 터지면 내 체력 −1', now: true },
+  random: { name: '랜덤카드', icon: '🎰', kind: 'odd', text: '무작위 카드 한 장의 효과가 바로 적용된다', now: true },
 }
+/** 도박탄 주사위의 가장 큰 눈 */
+const DICE_MAX = 3
 const IDS = Object.keys(CARDS) as CardId[]
 
 export interface Player {
@@ -69,6 +77,12 @@ export interface Game {
   turn: number
   /** 이번 차례에 한 번 더 당기는 중인지 */
   again: boolean
+  /** 이번에는 쏘지 않고 넘어가는지 */
+  skip: boolean
+  /** 지금 차례인 사람이 이번 한 발에 보험을 들었는지 */
+  insured: boolean
+  /** 방금 쓴 동전이나 랜덤카드에서 나온 것 */
+  drawn: CardId | 'heads' | 'tails' | null
 }
 export type StepId = CardId | 'hit'
 export type Snap = Pick<Player, 'hp' | 'shield' | 'vampire' | 'magnet'>
@@ -76,10 +90,10 @@ export type Snap = Pick<Player, 'hp' | 'shield' | 'vampire' | 'magnet'>
 export interface Step { id: StepId; from: number; to: number; n: number; text: string; after: Snap[] }
 export interface Shot { hit: boolean; lines: string[]; before: Snap[]; steps: Step[] }
 export type Rng = () => number
-/** 지금 총에 맞으면 깎이는 체력 */
-export function damageOf(fx: CardId[]) {
-  const count = (id: CardId) => fx.filter((x) => x === id).length
-  return Math.max(0, 1 + count('power') - count('soft'))
+/** 지금 총에 맞으면 깎이는 체력 [최소, 최대]. 도박탄이 없으면 둘이 같다. */
+export function damageOf(fx: CardId[]): [number, number] {
+  const count = (id: CardId) => fx.filter((x) => x === id).length, more = count('power') - count('soft'), dice = fx.includes('dice')
+  return [Math.max(0, (dice ? 0 : 1) + more), Math.max(0, (dice ? DICE_MAX : 1) + more)]
 }
 
 const pick = <T>(list: T[], rng: Rng) => list[Math.floor(rng() * list.length)]
@@ -95,7 +109,7 @@ const load = (live: number, rng: Rng) => shuffle(Array.from({ length: CHAMBERS }
 export function newGame(seats: Pick<Player, 'id' | 'name' | 'char' | 'bot'>[], rng: Rng, rate = 0, hp = MAX_HP): Game {
   return {
     players: seats.map(({ id, name, char, bot }) => ({ id, name, char, bot, hp, shield: false, magnet: 0, bonus: false, vampire: false, stats: { lived: 0, taken: 0, pranks: 0, dares: 0, out: 0 } })),
-    chambers: load(rate || (seats.length >= CROWD ? 2 : 1), rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, prev: -1, streak: 0, trail: [], reloaded: false, note: '', turn: 0, again: false,
+    chambers: load(rate || (seats.length >= CROWD ? 2 : 1), rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, prev: -1, streak: 0, trail: [], reloaded: false, note: '', turn: 0, again: false, skip: false, insured: false, drawn: null,
   }
 }
 export const alive = (g: Game) => g.players.filter((p) => p.hp > 0)
@@ -109,10 +123,33 @@ function richest(g: Game, not: number) {
   return g.players.flatMap((p, i) => (i !== not && p.hp > 0 && p.hp === top ? [i] : []))
 }
 
+/** 소매치기가 훔칠 수 있는 것 [자리, 종류]. 이미 가진 것은 훔치지 않는다. */
+function loot(g: Game, who: number) {
+  const me = g.players[who]
+  return g.players.flatMap((p, i) => (i === who || p.hp <= 0 ? [] : (['shield', 'vampire'] as const).flatMap((k): [number, 'shield' | 'vampire'][] => (p[k] && !me[k] ? [[i, k]] : []))))
+}
+
 /** 돌림판 칸의 크기. 셋 이상 남으면 방금 쏜 사람은 빠지고, 둘이 남아도 연달아 MAX_STREAK번 걸린 사람은 한 번 쉰다. */
 export function weights(g: Game): number[] {
   const many = alive(g).length > 2
   return g.players.map((p, i) => (p.hp <= 0 || (many && i === g.prev) || (g.streak >= MAX_STREAK && i === g.cur) ? 0 : p.magnet > 0 ? 3 : 1))
+}
+
+/** who가 지금 쓸 수 있는 카드. 써도 아무 일이 없는 것은 뺀다. */
+function usable(g: Game, who: number) {
+  const p = g.players[who]
+  return IDS.filter((id) => {
+    if (id === 'extra' || id === 'coin') return g.chambers.includes(false)
+    if (id === 'reflect' && reflectTo(g) < 0) return false
+    if ((id === 'shield' && p.shield) || (id === 'vampire' && p.vampire)) return false
+    if ((id === 'beer' || id === 'toast') && p.hp >= g.hp) return false
+    // 체력이 1이면 보험료를 낼 수 없다.
+    if (id === 'insure' && p.hp < 2) return false
+    if (id === 'thief' && !loot(g, who).length) return false
+    if (id === 'clean' && !g.effects.length) return false
+    if (CARDS[id].party && alive(g).length < 3) return false
+    return CARDS[id].stack || !g.effects.includes(id)
+  })
 }
 
 /** 돌림판을 돌려 다음 사람을 정하고 카드를 나눠 준다. */
@@ -122,7 +159,8 @@ export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
   let winner = w.findIndex((x) => (r -= x) < 0)
   if (winner < 0) winner = w.findLastIndex((x) => x > 0)
   g.turn++
-  g.again = false
+  g.again = g.skip = g.insured = false
+  g.drawn = null
   g.note = ''
   g.reloaded = !liveCount(g)
   if (g.reloaded) g.chambers = load(g.rate || (g.turn > SUDDEN_TURN || alive(g).length >= CROWD ? 2 : 1), rng)
@@ -130,15 +168,7 @@ export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
   g.cur = winner
   for (const p of g.players) if (p.magnet > 0) p.magnet--
   const p = g.players[winner]
-  const deck = IDS.filter((id) => {
-    if (id === 'extra') return g.chambers.includes(false)
-    if (id === 'reflect' && reflectTo(g) < 0) return false
-    if ((id === 'shield' && p.shield) || (id === 'vampire' && p.vampire)) return false
-    if (id === 'beer' && p.hp >= g.hp) return false
-    if (id === 'clean' && !g.effects.length) return false
-    if (CARDS[id].party && alive(g).length < 3) return false
-    return CARDS[id].stack || !g.effects.includes(id)
-  })
+  const deck = usable(g, winner)
   // 몸을 사리는 카드가 흔하면 판이 늘어져서, 나머지보다 드물게 나온다.
   const common = deck.flatMap((id) => (CARDS[id].kind === 'good' ? [id] : [id, id, id]))
   g.hand = [...new Set(shuffle(common, rng))].slice(0, p.bonus ? 4 : 3)
@@ -150,9 +180,27 @@ export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
 export function play(g: Game, index: number, rng: Rng): CardId | null {
   const id = g.hand[index] ?? null
   g.hand = []
-  if (id === 'extra') {
+  g.drawn = null
+  const addLive = () => {
     const blanks = g.chambers.flatMap((live, i) => (live ? [] : [i]))
     if (blanks.length) g.chambers[pick(blanks, rng)] = true
+  }
+  const pass = () => { g.skip = true; g.prev = g.cur } // 넘긴 사람이 바로 다시 걸리지 않게 한다.
+  if (id === 'random') {
+    // 또 뽑기가 나오면 끝이 없으므로 뽑는 카드는 뺀다.
+    const got = pick(usable(g, g.cur).filter((x) => x !== 'random' && x !== 'coin'), rng)
+    g.hand = [got]
+    play(g, 0, rng)
+    g.drawn = got
+  } else if (id === 'coin') {
+    g.drawn = rng() < 0.5 ? 'heads' : 'tails'
+    if (g.drawn === 'heads') { pass(); g.note = `앞면! ${g.players[g.cur].name}, 쏘지 않고 넘겼다` }
+    else { addLive(); g.note = '뒷면! 실탄 1발 추가' }
+  } else if (id === 'insure') {
+    g.insured = true
+    g.note = '보험 가입! 터지면 피해 0, 안 터지면 체력 −1'
+  } else if (id === 'extra') {
+    addLive()
     g.note = '실탄 1발 추가!'
   } else if (id === 'shield') {
     g.players[g.cur].shield = true
@@ -161,6 +209,14 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
     const p = g.players[g.cur]
     p.hp = Math.min(g.hp, p.hp + 1)
     g.note = `${p.name} 시원하게 한 잔! 체력 +1`
+  } else if (id === 'toast') {
+    for (const p of alive(g)) p.hp = Math.min(g.hp, p.hp + 1)
+    g.note = '다 같이 건배! 모두 체력 +1'
+  } else if (id === 'thief') {
+    const [from, what] = pick(loot(g, g.cur), rng)
+    g.players[from][what] = false
+    g.players[g.cur][what] = true
+    g.note = `${g.players[from].name}의 ${CARDS[what].name}을 슬쩍했다`
   } else if (id === 'vampire') {
     g.players[g.cur].vampire = true
     g.note = `${g.players[g.cur].name} 피 냄새를 맡았다`
@@ -173,7 +229,7 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
     p.magnet = 3
     g.note = `${p.name} 지명수배! 돌림판 칸이 커진다`
   } else if (id === 'pass') {
-    g.prev = g.cur // 넘긴 사람이 바로 다시 걸리지 않게 한다.
+    pass()
     g.note = `${g.players[g.cur].name}, 쏘지 않고 넘겼다!`
   } else if (id === 'respin') {
     g.chambers = load(Math.max(1, liveCount(g)), rng)
@@ -185,7 +241,8 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
 const snap = (g: Game): Snap[] => g.players.map(({ hp, shield, vampire, magnet }) => ({ hp, shield, vampire, magnet }))
 export function fire(g: Game, rng: Rng): Shot {
   const hit = g.chambers.shift() ?? false
-  const shooter = g.cur
+  const shooter = g.cur, insured = g.insured
+  g.insured = false
   const shot: Shot = { hit, lines: [], before: snap(g), steps: [] }
   if (!hit) {
     const p = g.players[shooter]
@@ -194,6 +251,10 @@ export function fire(g: Game, rng: Rng): Shot {
       p.bonus = true
       p.stats.dares++
       shot.lines.push('배짱 성공! 다음 차례에 카드를 4장 받는다')
+    }
+    if (insured) {
+      p.hp = Math.max(1, p.hp - 1)
+      shot.steps.push({ id: 'insure', from: shooter, to: shooter, n: 0, text: '안 터졌다! 보험료로 체력 −1', after: snap(g) })
     }
     if (g.effects.length) shot.lines.push(`효과 ${g.effects.length}개가 총에 그대로 남았다`)
     g.prev = shooter
@@ -225,14 +286,23 @@ export function fire(g: Game, rng: Rng): Shot {
     step('reflect', shooter, target, `${g.players[target].name}에게 튕겼다`)
   }
   const victim = g.players[target]
+  if (count('dice')) {
+    n = Math.floor(rng() * (DICE_MAX + 1))
+    step('dice', target, target, n ? `주사위 ${n}! 피해 ${n}` : '주사위 0! 하나도 안 아프다')
+  }
   if (count('power')) {
+    const was = n
     n += count('power')
-    step('power', target, target, `피해 1 → ${n}`)
+    step('power', target, target, `피해 ${was} → ${n}`)
   }
   if (count('soft')) {
     const was = n
-    n = damageOf(fx)
+    n = Math.max(0, n - count('soft'))
     step('soft', target, target, n ? `피해 ${was} → ${n}` : '푹신해서 하나도 안 아프다')
+  }
+  if (insured && target === shooter && n) {
+    n = 0
+    step('insure', target, target, '보험 처리! 피해 0')
   }
   // 보호막은 총알을 통째로 막으므로 총알에 붙은 자석, 교환도 걸리지 않는다.
   const blocked = n > 0 && victim.shield
@@ -302,6 +372,11 @@ export function botPick(g: Game, rng: Rng): number {
     if (id === 'clean') return g.effects.some((e) => CARDS[e].kind === 'bad') && risk >= 0.25 ? 4 : 0
     if (risk >= 0.34 && (id === 'pass' || id === 'shield')) return 5
     if (id === 'beer') return g.players[g.cur].hp === 1 ? 6 : 4
+    if (id === 'toast') return g.players[g.cur].hp === 1 ? 5 : 2
+    if (id === 'thief') return 4
+    if (id === 'coin') return risk >= 0.34 ? 5 : 0
+    if (id === 'insure') return risk >= 0.5 ? 6 : 0
+    if (id === 'random') return 2
     if (id === 'vampire') return g.players[g.cur].hp < g.hp ? 3 : 1
     if (risk >= 0.34) return id === 'reflect' || id === 'respin' ? 4 : kind === 'good' ? 3 : kind === 'odd' ? 2 : id === 'extra' ? 0 : 1
     return kind === 'bad' ? 3 : kind === 'odd' ? 2 : 1

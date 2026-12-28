@@ -1,6 +1,6 @@
 // 3D 무대. View를 받아 자리, 돌림판, 총, 카메라를 움직인다. 규칙은 모른다.
 import * as THREE from 'three'
-import { Acts, CARD_OUT, IMPACT, WIDE, liftDelay, temple } from './acts.ts'
+import { Acts, CARD_OUT, IMPACT, STEAL, WIDE, liftDelay, temple } from './acts.ts'
 import { CARDS, type CardId, type StepId } from './engine.ts'
 import { MUZZLE, gunLine, loadGun } from './gun.ts'
 import { Kit, outline, paint, sealed } from './kit.ts'
@@ -261,6 +261,7 @@ export class Stage {
   private acts = new Acts({
     scene: this.scene, cam: this.cam, gun: this.gun,
     head: (i) => this.headOf(this.cast[i]),
+    alive: () => this.cast.flatMap((a, i) => (a.hp > 0 ? [i] : [])),
     out: (i) => new THREE.Vector3(Math.sin(this.cast[i].angle), 0, Math.cos(this.cast[i].angle)),
     burst: (...a) => this.burst(...a),
     hurt: (i) => this.hurt(i),
@@ -376,7 +377,11 @@ export class Stage {
     this.setBadges(v.phase === 'lobby' ? [] : v.effects)
     if (v.phase === 'result') this.fire(v)
     if (step && (before?.phase !== 'fx' || before.step !== v.step)) step.id === 'swap' ? this.trade(v) : this.acts.step(step)
-    if ((v.phase === 'aim' || v.phase === 'pass') && v.played && before?.phase !== v.phase) this.acts.card(v.played, v.cur, v.players.findIndex((p) => p.magnet === 3))
+    if (v.phase === 'draw' && (v.draw === 'heads' || v.draw === 'tails') && before?.phase !== 'draw') this.acts.flip(v.cur, v.draw === 'heads')
+    if ((v.phase === 'aim' || v.phase === 'pass') && v.played && before?.phase !== v.phase) {
+      const lost = (k: 'shield' | 'vampire') => v.players.findIndex((p, i) => i !== v.cur && !p[k] && before?.players[i]?.[k]), fangs = lost('shield') < 0
+      this.acts.card(v.played, v.cur, v.played === 'thief' ? lost(fangs ? 'vampire' : 'shield') : v.players.findIndex((p) => p.magnet === 3), fangs)
+    }
     if (v.phase === 'over') {
       const a = this.cast[v.players.findIndex((p) => p.hp > 0)]
       if (a) for (const c of ['#ffd23a', '#ff5a8a', '#5ee0d0', '#ffffff']) this.burst(this.headOf(a).add(new THREE.Vector3(0, 0.8, 0)), c, 22, 3.6, 0.075, 3)
@@ -464,12 +469,13 @@ export class Stage {
     }
     const v = this.view, step = v?.phase === 'fx' ? v.shot!.steps[v.step] : null
     const at = performance.now() + (step ? IMPACT[step.id] ?? 0 : v?.phase === 'aim' ? IMPACT.beer! : BREAK_AT)
+    const stolen = v?.phase === 'aim' && v.played === 'thief', loseAt = stolen ? performance.now() + STEAL.grab : at
     people.forEach((p, i) => {
       const a = this.cast[i]
       a.id = p.id
       // 보호막은 카드가 사라진 뒤에 생기고, 막을 때는 총알이 닿는 순간에 터진다.
-      if (a.shield && !p.shield) setTimeout(() => this.burst(this.headOf(a), '#bfeaff', 22, 3.2, 0.08, 0.9), at - performance.now())
-      if (a.shield !== !!p.shield) a.shieldAt = p.shield ? performance.now() + (v?.phase === 'aim' ? CARD_OUT : 0) : at
+      if (a.shield && !p.shield) setTimeout(() => this.burst(this.headOf(a), '#bfeaff', 22, 3.2, 0.08, 0.9), loseAt - performance.now())
+      if (a.shield !== !!p.shield) a.shieldAt = p.shield ? performance.now() + (stolen ? STEAL.back : v?.phase === 'aim' ? CARD_OUT : 0) : loseAt
       // 카드 연출이 끝나기 전에 방아쇠를 당겨도 보호막은 총보다 먼저 둘러져 있어야 한다.
       if (p.shield && v?.phase === 'pull') a.shieldAt = Math.min(a.shieldAt, performance.now())
       a.shield = !!p.shield
@@ -619,6 +625,8 @@ export class Stage {
     const s = v.shot!.steps[v.step]
     if (s.id === 'reflect') return gone < 1200 ? i === s.from : gone > 1600 && i === s.to
     if (s.id === 'soft' && !s.n) return i === s.to && gone < 850
+    if (s.id === 'insure') return i === s.to && v.shot!.hit && gone < IMPACT.insure!
+    if (s.id === 'dice') return i === s.to && (s.n > 0 || gone < 1500)
     if (s.id === 'power' || s.id === 'soft') return i === s.to
     if (s.id === 'shard' || s.id === 'buddy') return i === s.to && gone > 600 && gone < IMPACT[s.id]!
     return (s.id === 'hit' || s.id === 'shield') && i === s.to && gone < IMPACT[s.id]!
@@ -704,7 +712,7 @@ export class Stage {
   /** 카드를 보여준 뒤 넘기거나 남을 겨누는 카드라서 넓게 비추는 중인지 */
   private gunAway() {
     const v = this.view
-    return !!v && (v.phase === 'pass' || (v.phase === 'aim' && v.played === 'wanted' && performance.now() < this.since + CARD_OUT + 1500)) && performance.now() > this.since + CARD_OUT - 150
+    return !!v && (v.phase === 'pass' || (v.phase === 'aim' && ['wanted', 'toast', 'thief'].includes(v.played ?? '') && performance.now() < this.since + CARD_OUT + 1500)) && performance.now() > this.since + CARD_OUT - 150
   }
 
   private frame() {
@@ -793,7 +801,7 @@ export class Stage {
 
     // 총은 평소 돌림판 가운데 누워 있다가 걸린 사람 앞으로 떠오른다.
     const step = v?.phase === 'fx' ? v.shot!.steps[v.step] : null
-    const held = v && (['choose', 'aim', 'pull', 'result', 'more'].includes(v.phase) || (v.phase === 'pass' && !this.gunAway()) || (step && step.to === v.cur && !WIDE.includes(step.id)))
+    const held = v && (['choose', 'draw', 'aim', 'pull', 'result', 'more'].includes(v.phase) || (v.phase === 'pass' && !this.gunAway()) || (step && step.to === v.cur && !WIDE.includes(step.id)))
     const a = held ? this.cast[v.cur] : null
     if (a && (aiming || v!.phase === 'result' || step)) {
       // 관자놀이에 총구를 댄다. 효과를 보여주는 동안은 총알이 보이게 뒤로 물러난다.

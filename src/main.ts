@@ -182,7 +182,7 @@ function tension(v: View | null) {
 // ---------- 게임판 ----------
 const stepOf = (v: View) => (v.phase === 'fx' ? v.shot!.steps[v.step] : null)
 /** 이 화면에서 체력이 바뀌는 사람의 바뀌기 전 모습 */
-const before = (v: View, i: number) => (v.phase === 'result' || v.phase === 'fx' || (v.phase === 'aim' && v.played === 'beer') ? was?.players[i] : undefined)
+const before = (v: View, i: number) => (v.phase === 'result' || v.phase === 'fx' || (v.phase === 'aim' && (v.played === 'beer' || v.played === 'toast')) ? was?.players[i] : undefined)
 /** 지금 주인공인 사람인지 */
 function isNow(v: View, i: number) {
   const s = stepOf(v)
@@ -211,7 +211,7 @@ const bullet = (kind: string, cls = '') => `<svg class="round ${kind} ${cls}" vi
 function ammo(v: View) {
   const blank = v.left - v.live, risk = v.left ? Math.round((v.live / v.left) * 100) : 0
   const shot = v.phase === 'result' ? (v.shot!.hit ? 'live' : 'blank') : ''
-  const fresh = (v.phase === 'aim' && (v.played === 'respin' || v.played === 'extra')) || (v.phase === 'spin' && (v.turn === 1 || v.reloaded))
+  const fresh = (v.phase === 'aim' && (v.played === 'respin' || v.played === 'extra' || v.draw === 'tails')) || (v.phase === 'spin' && (v.turn === 1 || v.reloaded))
   const list = [...Array(v.live).fill('live'), ...Array(blank).fill('blank'), ...Array(CHAMBERS - v.left).fill('spent')]
   return `<section class="info ammo" aria-label="탄창. 실탄 ${v.live}발, 뻥탄 ${blank}발">
     <div class="rounds">${list.map((k, i) => (shot && i === v.left ? `<span>${bullet('spent')}${bullet(shot, 'eject')}</span>` : bullet(k, fresh && k !== 'spent' ? 'in' : ''))).join('')}</div>
@@ -249,9 +249,9 @@ function queue(v: View) {
 }
 function effects(v: View) {
   if (v.phase === 'fx' || (v.phase === 'result' && v.shot!.steps.length > 1)) return queue(v)
-  const n = damageOf(v.effects), ids = [...new Set(v.effects)]
+  const [low, high] = v.insured ? [0, 0] : damageOf(v.effects), ids = [...new Set(v.effects)]
   return `<section class="info fx ${ids.length > 4 ? 'tight' : ''}">
-    <p class="hurt">맞으면 <b>${n ? '♥'.repeat(n) + ` −${n}` : '안 아픔'}</b></p>
+    <p class="hurt">맞으면 <b>${v.insured ? '안 아픔 · 안 터지면 −1' : !high ? '안 아픔' : low < high ? `♥ −${low}~${high}` : '♥'.repeat(high) + ` −${high}`}</b></p>
     ${ids.length ? `<ul>${ids.map((id) => {
       const x = v.effects.filter((e) => e === id).length
       return `<li class="${CARDS[id].kind} ${v.phase === 'aim' && v.played === id ? 'new' : ''}" title="${CARDS[id].text}"><i>${CARDS[id].icon}</i><div><b>${CARDS[id].name}${x > 1 ? ` ×${x}` : ''}</b><span>${CARDS[id].text}</span></div></li>`
@@ -281,8 +281,9 @@ function panel(v: View) {
       <div class="hand ${mine ? '' : 'watch'} ${v.hand.length > 3 ? 'four' : ''}">${v.hand.map((id, i) => cardHtml(id, i, mine)).join('')}</div><div class="foot">${mine ? '<button data-do="card" data-n="-1">안 넣고 넘어가기</button>' : ''}${bar}</div>`
   if (v.phase === 'aim') {
     const did = v.played ? `${CARDS[v.played].icon} ${CARDS[v.played].name} 장전` : v.again ? '한 번 더 당긴다!' : '카드 없이 간다'
-    return `<p>${mine || v.note ? '' : `${who} · `}${v.note ? `${CARDS[v.played!].icon} ${esc(v.note)}` : did}</p>${mine ? '<button class="main fire" data-do="fire">방아쇠 당기기</button>' : '<p>숨 참는 중…</p>'}${bar}`
+    return `<p>${mine || v.note ? '' : `${who} · `}${v.note ? `${v.played ? CARDS[v.played].icon : '🪙'} ${esc(v.note)}` : did}</p>${mine ? '<button class="main fire" data-do="fire">방아쇠 당기기</button>' : '<p>숨 참는 중…</p>'}${bar}`
   }
+  if (v.phase === 'draw') return `<p>${v.played === 'coin' ? '앞면이면 넘기고, 뒷면이면 실탄이 늘어난다…' : '어떤 카드가 나올까…'}</p>`
   if (v.phase === 'pull') return '<p class="hush">…</p>'
   const s = stepOf(v)
   if (s) {
@@ -290,7 +291,7 @@ function panel(v: View) {
     return `<div class="step ${c.kind}"><i>${c.icon}</i><div><b>${c.name}</b><span>${trade.length ? '두 사람의 체력을 맞바꾼다' : esc(s.text)}</span></div></div>
       ${trade.length ? `<div class="trades">${trade.map((i) => `<p><b>${esc(v.players[i].name)}</b> <i>♥</i>${was?.players[i].hp ?? '?'} → <i>♥</i>${v.players[i].hp}</p>`).join('')}</div>` : ''}`
   }
-  if (v.phase === 'pass') return `<p>👉 ${esc(v.note)}</p>`
+  if (v.phase === 'pass') return `<p>${v.draw === 'heads' ? '🪙' : '👉'} ${esc(v.note)}</p>`
   if (v.phase === 'more') {
     if (!mine) return `<p>${who}</p><p>${p.bot ? '한 번 더 당긴다!' : '한 번 더 당길까 고민 중…'}</p>${bar}`
     const risk = Math.round((v.live / v.left) * 100)
@@ -298,6 +299,7 @@ function panel(v: View) {
       <div class="row"><button class="main fire" data-do="more" data-n="1">한 번 더 <small>터질 확률 ${risk}%</small></button><button class="main" data-do="more" data-n="0">넘기기</button></div>${bar}`
   }
   if (v.phase === 'result' && v.shot!.steps.length > 1) return '<p>총에 걸린 효과가 차례로 터진다</p>'
+  if (v.phase === 'result' && !v.shot!.hit && v.shot!.steps.length) return '<p>살았다… 그런데 보험료를 내야 한다</p>'
   if (v.phase === 'result') return `<div class="lines">${(v.shot!.lines.length ? v.shot!.lines : ['살았다']).map((l) => `<p>${esc(l)}</p>`).join('')}</div>`
   const winner = v.players.find((x) => x.hp > 0)
   return `<p class="win">${winner ? `${esc(winner.name)} 승리!` : '모두 탈락, 무승부!'}</p>${podium(v)}<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
@@ -308,6 +310,7 @@ function board(v: View) {
     <section class="labels">${v.players.map((_, i) => seat(v, i)).join('')}</section>
     ${v.phase === 'over' ? '' : `<div class="left">${ammo(v)}${roster(v)}</div>${effects(v)}`}
     ${(v.phase === 'aim' || v.phase === 'pass') && v.played ? `<div class="card ${CARDS[v.played].kind} loading" aria-hidden="true">${cardFace(v.played)}</div>` : ''}
+    ${v.phase === 'draw' && v.played === 'random' ? `<div class="card odd loading reel" aria-hidden="true">${cardFace('random')}</div>` : ''}
     ${shout(v)}
     <section class="panel" aria-live="polite">${panel(v)}</section>
   </main>`
@@ -343,6 +346,7 @@ function render(v: View) {
   const box = $('#myname') as HTMLInputElement | null
   if (typing !== null && box) { box.focus(); box.value = typing }
   stage.update(v, net.slot)
+  roll(v)
   if (v.phase === 'aim' && was?.phase !== 'aim') liftAt = performance.now() + liftDelay(v.played)
   tension(v)
   if (v.phase === 'result') v.shot!.hit ? sfx.bang() : sfx.click()
@@ -350,6 +354,25 @@ function render(v: View) {
   else if ((v.phase === 'aim' || v.phase === 'pass') && v.played) sfx.card()
   else if (v.phase === 'over') sfx.win()
   if (fresh) tools()
+}
+
+let reel = 0
+/** 랜덤카드. 카드가 빠르게 넘어가다가 점점 느려져서 뽑힌 카드에 멈춘다. */
+function roll(v: View) {
+  clearTimeout(reel)
+  if (v.phase !== 'draw' || v.played !== 'random') return
+  const ids = (Object.keys(CARDS) as CardId[]).filter((id) => id !== 'random' && id !== 'coin'), got = v.draw as CardId, from = Math.floor(Math.random() * ids.length), last = calm ? 0 : 17
+  let n = 0
+  const next = () => {
+    const box = $('.reel'), id = n >= last ? got : ids[(from + n * 5) % ids.length]
+    if (!box) return
+    box.className = `card ${CARDS[id].kind} loading reel ${n >= last ? 'got' : ''}`
+    box.innerHTML = cardFace(id)
+    if (n++ >= last) return sfx.card()
+    sfx.tick()
+    reel = window.setTimeout(next, 45 + (n / last) ** 3 * 230)
+  }
+  next()
 }
 
 let naming = 0

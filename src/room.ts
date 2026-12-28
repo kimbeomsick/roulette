@@ -3,7 +3,7 @@ import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount
 import { MAX_PLAYERS, net, send, type Msg } from './net.ts'
 import { THEMES } from './themes.ts'
 
-export type Phase = 'lobby' | 'spin' | 'choose' | 'aim' | 'pull' | 'result' | 'fx' | 'more' | 'pass' | 'over'
+export type Phase = 'lobby' | 'spin' | 'choose' | 'draw' | 'aim' | 'pull' | 'result' | 'fx' | 'more' | 'pass' | 'over'
 export interface Seat { id: number; name: string; char: number; bot: boolean }
 /** 화면에 필요한 전부. 어느 칸이 실탄인지는 넣지 않는다. */
 export interface View {
@@ -16,12 +16,14 @@ export interface View {
   note: string
   wheel: { weights: number[]; winner: number; stop: number } | null
   played: CardId | null; shot: Shot | null
+  /** 동전이나 랜덤카드에서 나온 것 */
+  draw: Game['drawn']; insured: boolean
   /** phase가 fx일 때 shot.steps에서 지금 보여주는 장면 */
   step: number
 }
-const TIME = { spin: 3600, choose: 15000, aim: 7000, pull: 750, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
+const TIME = { spin: 3600, choose: 15000, draw: 2700, aim: 7000, pull: 750, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
 /** 총에 맞은 뒤 카드마다 보여주는 시간. hit은 깨지는 하트 수만큼 늘어난다. */
-const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, magnet: 2100 }
+const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, dice: 2700, insure: 2400, magnet: 2100 }
 const BOT = { choose: 1500, aim: 2300, more: 1100 }
 export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏']
 const EMOTE_GAP = 700
@@ -31,25 +33,32 @@ let theme = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
 let seats: Seat[] = []
 let g: Game | null = null
 let step = -1
-let wheel: View['wheel'] = null, played: CardId | null = null, shot: Shot | null = null
+/** 동전이나 랜덤카드를 뽑기 전의 게임. 뽑는 동안 이걸 보여줘서 결과가 미리 새지 않는다. */
+let frozen: Game | null = null
+let wheel: View['wheel'] = null, played: CardId | null = null, draw: View['draw'] = null, shot: Shot | null = null
 const names = new Map<number, string>()
 let show: (v: View) => void = () => {}
 let showEmote: (id: number, n: number) => void = () => {}
 const emotedAt = new Map<number, number>()
 
 /** 걸린 효과 없이 그냥 맞았으면 장면을 나누지 않는다. */
-const plain = (s: Shot) => !s.hit || (s.steps.length === 1 && s.steps[0].id === 'hit')
+const plain = (s: Shot) => !s.steps.length || (s.steps.length === 1 && s.steps[0].id === 'hit')
+const shownGame = () => (phase === 'draw' ? frozen : g)
 /** 효과를 차례로 보여주는 동안은 그 장면까지만 반영된 모습을 보낸다. */
 function shownPlayers() {
-  const list = g?.players ?? []
+  const list = shownGame()?.players ?? []
   const snap = !shot ? null : phase === 'fx' ? shot.steps[step].after : phase === 'result' && !plain(shot) ? shot.before : null
   return snap ? list.map((p, i) => ({ ...p, ...snap[i] })) : list
 }
-const view = (): View => ({
+const view = (): View => {
+  const g = shownGame()
+  return {
   seq, phase, theme, rate, hp, code: net.code, seats, ms, wheel, played, shot, step,
   players: shownPlayers(), left: g?.chambers.length ?? 0, live: g ? liveCount(g) : 0,
   effects: g?.effects ?? [], hand: g?.hand ?? [], cur: g?.cur ?? -1, turn: g?.turn ?? 0, again: g?.again ?? false, reloaded: g?.reloaded ?? false, note: g?.note ?? '',
-})
+  draw, insured: g?.insured ?? false,
+  }
+}
 function push() {
   seq++
   const v = structuredClone(view())
@@ -81,7 +90,7 @@ function addBot() {
 
 function nextSpin() {
   if (!g) return
-  played = shot = null
+  played = shot = draw = null
   wheel = { ...spin(g, Math.random), stop: 0.12 + Math.random() * 0.76 }
   go('spin', TIME.spin, choose)
 }
@@ -92,8 +101,19 @@ function choose() {
   else go('choose', TIME.choose, () => load(-1))
 }
 function load(i: number) {
+  frozen = structuredClone(g!)
+  frozen.hand = []
   played = play(g!, i, Math.random)
-  if (played === 'pass') go('pass', TIME.pass, nextSpin)
+  draw = g!.drawn
+  if (!draw) return ready()
+  go('draw', TIME.draw, () => {
+    // 랜덤카드는 뽑힌 카드를 직접 쓴 것처럼 이어 간다.
+    played = draw === 'heads' || draw === 'tails' ? null : draw as CardId
+    ready()
+  })
+}
+function ready() {
+  if (g!.skip) go('pass', TIME.pass, nextSpin)
   else aim()
 }
 function aim() {
@@ -131,7 +151,7 @@ function more() {
 function dare() {
   retry(g!)
   g!.note = ''
-  played = shot = null
+  played = shot = draw = null
   aim()
 }
 
@@ -227,5 +247,5 @@ export function closeRoom() {
   phase = 'lobby'
   seats = []
   names.clear()
-  g = wheel = played = shot = null
+  g = frozen = wheel = played = shot = draw = null
 }

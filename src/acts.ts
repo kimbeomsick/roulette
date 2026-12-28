@@ -6,14 +6,17 @@ import { sfx } from './sound.ts'
 
 const PI = Math.PI
 /** 장면이 시작되고 체력이 실제로 바뀌는 때(ms). 하트와 글자가 여기에 맞춰 움직인다. */
-export const IMPACT: Partial<Record<StepId, number>> = { hit: 250, shield: 450, shard: 1500, buddy: 1300, vampire: 1500, swap: 1650, beer: 2250 }
+export const IMPACT: Partial<Record<StepId, number>> = { hit: 250, shield: 450, shard: 1500, buddy: 1300, vampire: 1500, swap: 1650, beer: 2250, insure: 1100 }
 /** 여러 사람이 나와서 넓게 비추는 장면 */
 export const WIDE: StepId[] = ['reflect', 'shard', 'buddy', 'vampire', 'swap']
 /** 크게 보여준 카드가 사라지고 연출이 시작되는 때(ms) */
 export const CARD_OUT = 1350
 
 /** 조준 단계가 시작되고 총을 머리로 들어 올리기까지(ms). 카드 연출이 끝나기를 기다린다. 심장 소리도 이때 시작한다. */
-export const liftDelay = (played: CardId | null) => (!played ? 250 : CARD_OUT + (played === 'beer' || played === 'wanted' ? 1550 : 950))
+export const liftDelay = (played: CardId | null) => (!played ? 250 : CARD_OUT + (['beer', 'wanted', 'toast', 'thief'].includes(played) ? 1550 : 950))
+
+/** 소매치기의 장갑이 상대에게 닿는 때와 나에게 돌아오는 때(ms) */
+export const STEAL = { grab: CARD_OUT + 550, back: CARD_OUT + 1300 }
 
 /** 머리에서 총이 있는 쪽. 화면 오른쪽 관자놀이에서 카메라 쪽으로 조금 나온 방향 */
 export const temple = (out: THREE.Vector3) => new THREE.Vector3(-out.z, 0, out.x).multiplyScalar(0.8).addScaledVector(out, -0.6)
@@ -22,6 +25,8 @@ export const temple = (out: THREE.Vector3) => new THREE.Vector3(-out.z, 0, out.x
 export interface Host {
   scene: THREE.Scene; cam: THREE.Camera; gun: THREE.Object3D
   head(i: number): THREE.Vector3
+  /** 살아 있는 사람들의 자리 */
+  alive(): number[]
   /** 테이블 가운데에서 그 사람 쪽을 가리키는 방향 */
   out(i: number): THREE.Vector3
   burst(from: THREE.Vector3, color: string, n: number, speed: number, size: number, life: number, grow?: number, fall?: number): void
@@ -118,8 +123,43 @@ function bat() {
 function flap(m: THREE.Object3D, now: number) {
   for (const x of [-1, 1]) { const w = m.getObjectByName('wing' + x); if (w) w.rotation.y = x * Math.sin(now * 0.028) * 0.75 }
 }
+/** 여섯 면에 숫자가 적힌 주사위. 앞면(+z)에 나온 눈이 온다. */
+function die(value: number) {
+  const k = new Kit(), names = ['n0', 'n1', 'n2', 'n3'] as const, sides: [number, number][] = [[0, 0], [0, PI / 2], [0, PI], [0, -PI / 2], [PI / 2, 0], [-PI / 2, 0]]
+  k.box('#fff3d8', [0, 0, 0], [0.8, 0.8, 0.8])
+  sides.forEach(([x, y], i) => {
+    const face = new THREE.Group(), n = (value + i) % 4, m = new Kit()
+    m.pixel(names[n], [0, 0, 0.4], 0.11, ['#2f9e58', '#14101c', '#e0702a', '#d6202f'][n])
+    face.add(m.group)
+    face.rotation.set(x, y, 0)
+    k.group.add(face)
+  })
+  return k.group
+}
+/** 앞면은 왕관, 뒷면은 해골 */
+const coin = make((k) => {
+  k.tube('#e8b23a', [0, 0, 0], 0.36, 0.36, 0.08, [PI / 2, 0, 0], 40)
+  k.ring('#ffd23a', [0, 0, 0.04], 0.32, 0.03); k.ring('#ffd23a', [0, 0, -0.04], 0.32, 0.03)
+  k.pixel('crown', [0, 0, 0.05], 0.058)
+  k.pixel('skull', [0, 0, -0.05], 0.06).rotation.y = PI
+})
+/** 도장 찍힌 보험 증서 */
+const deed = make((k) => {
+  k.box('#fff3d8', [0, 0, 0], [0.62, 0.8, 0.04])
+  k.box('#c9973f', [0, 0.36, 0.01], [0.7, 0.09, 0.07]); k.box('#c9973f', [0, -0.36, 0.01], [0.7, 0.09, 0.07])
+  for (const [y, w] of [[0.22, 0.3], [0.11, 0.44], [0.02, 0.44], [-0.07, 0.36]]) k.dash([0, y, 0.02], w)
+  k.tube('#d6202f', [0.14, -0.2, 0.03], 0.1, 0.1, 0.05, [PI / 2, 0, 0], 12)
+})
+/** 살금살금 훔치는 장갑. 손끝이 +y를 향한다. */
+const glove = make((k) => {
+  k.ball('#3a3f55', [0, 0, 0], [0.2, 0.22, 0.12])
+  for (const [x, y, a] of [[-0.14, 0.24, 0.25], [-0.05, 0.3, 0.08], [0.05, 0.3, -0.08], [0.14, 0.24, -0.25]]) k.ball('#3a3f55', [x, y, 0], [0.05, 0.15, 0.055], [0, 0, a])
+  k.ball('#3a3f55', [0.22, 0.03, 0.03], [0.14, 0.055, 0.06], [0, 0, 0.6])
+  k.tube('#d63a34', [0, -0.22, 0], 0.16, 0.18, 0.14)
+})
+const badgeShield = make((k) => { k.tube('#7fd0ff', [0, 0, 0], 0.24, 0.24, 0.07, [PI / 2, 0, 0], 6); k.tube('#ffffff', [0, 0, 0.03], 0.14, 0.14, 0.06, [PI / 2, 0, 0], 6) })
 /** 총에 넣을 때 튀어나와 총으로 빨려 들어가는 소품 */
-const LOADED: Partial<Record<CardId, () => THREE.Object3D>> = { power: () => star('#ff5a3c'), shard: shardOf, magnet: horseshoe, soft: teddy, reflect: mirror, swap: hearts, buddy: ghost }
+const LOADED: Partial<Record<CardId, () => THREE.Object3D>> = { power: () => star('#ff5a3c'), shard: shardOf, magnet: horseshoe, soft: teddy, reflect: mirror, swap: hearts, buddy: ghost, dice: () => { const m = new THREE.Group(), d = die(3); d.scale.setScalar(0.7); m.add(d); return m } }
 
 export class Acts {
   private props: Prop[] = []
@@ -227,6 +267,59 @@ export class Acts {
       })
       sound(1620, () => { sfx.ping(1); h.shake(0.4); this.boom(mid, '#ffd23a', 1.3); h.burst(mid, '#ffd23a', 14, 3, 0.06, 0.6) })
       sound(2190, () => { sfx.ping(2); this.boom(b, '#ff3b4e', 1.1) })
+    } else if (s.id === 'insure') {
+      const d = temple(h.out(s.to)), m = deed(), stand = to.clone().addScaledVector(d, 0.72).setY(0.66), gold = make((k) => k.tube('#ffd23a', [0, 0, 0], 0.11, 0.11, 0.04, [PI / 2, 0, 0], 16))
+      if (ball) {
+        // 증서가 막아서서 총알을 받아 내고 보험금이 쏟아진다.
+        const a = this.hover(s.to), hit = stand.clone().addScaledVector(d, 0.12), end = a.clone().setY(0.1)
+        this.prop(m, 0, 2250, (k) => {
+          const land = part(k, 0, 0.16), jolt = Math.sin(part(k, 0.45, 0.6) * PI) * 0.12
+          m.position.copy(stand).addScaledVector(d, -jolt).setY(stand.y + (1 - land) ** 2 * 1.5)
+          m.lookAt(a.x, m.position.y, a.z)
+          m.scale.setScalar(1.6 * pop(k, 0.08, 0.92))
+        })
+        ball.held = true
+        this.prop(new THREE.Group(), 0, 2000, (k) => {
+          const go = part(k, 0.4, 0.52), out = part(k, 0.52, 0.85)
+          ball.m.position.copy(out ? this.along(hit, end, out, 0.5) : a.clone().lerp(hit, go * go))
+          if (out) { ball.fire.visible = false; ball.size = 1 - out * 0.9 }
+        }, () => this.dropBullet())
+        sound(1040, () => { sfx.fx('insure'); h.shake(0.5); this.boom(hit, '#ffd23a', 1.6); this.scatter(gold, hit, 14, 2, 0.12, 1.2, 0) })
+      } else {
+        // 안 터졌으니 증서가 나타나 보험료를 걷어 간다.
+        const front = near(s.to, 1.25, 0.3)
+        this.prop(m, 0, 2250, (k) => {
+          this.face(m)
+          m.position.copy(front)
+          m.position.y += Math.sin(part(k, 0.36, 0.5) * PI) * -0.25 + part(k, 0.75, 1) * 1.2
+          m.rotateZ(Math.sin(k * 12) * 0.06)
+          m.scale.setScalar(1.05 * pop(k, 0.12, 0.85))
+        })
+        sound(1100, () => { sfx.fx('insure'); h.shake(0.4); this.boom(front.clone().addScaledVector(h.out(s.to), 0.3), '#ff3b4e', 1.7); this.scatter(gold, front, 7, 1.3, 0.12, 1, 0) })
+      }
+    } else if (s.id === 'dice') {
+      // 주사위가 총알 위에서 구르다가 멈추고, 나온 눈만큼 총알이 커지거나 쪼그라든다.
+      const m = die(s.n), top = this.hover(s.to).setY(1.1), color = ['#4fd67a', '#ffd23a', '#ff8a3d', '#ff3b4e'][s.n]
+      this.prop(m, 0, 2600, (k) => {
+        const roll = part(k, 0, 0.56), left = (1 - roll) ** 2, tada = Math.sin(part(k, 0.56, 0.7) * PI) * 0.35
+        this.face(m)
+        m.rotateX(-0.12)
+        m.rotateY(0.18)
+        m.rotateX(left * PI * 9)
+        m.rotateY(left * PI * 7)
+        m.position.copy(top).setY(top.y + Math.abs(Math.cos(roll * PI * 3.5)) * (1 - roll) * 0.45)
+        m.scale.setScalar((0.62 + tada) * pop(k, 0.06, 0.92))
+      })
+      sound(60, () => sfx.fx('dice'))
+      sound(1480, () => {
+        if (s.n) { sfx.ping(s.n - 1); h.shake(s.n * 0.3) } else sfx.boing()
+        this.boom(top, color, 1.2 + s.n * 0.4)
+        h.burst(top, color, 8 + s.n * 6, 2 + s.n * 0.5, 0.07, 0.8)
+        if (!ball) return
+        ball.size = 0.6 + s.n * 0.45
+        ball.fire.visible = s.n > 1
+        ball.fire.scale.setScalar(0.7 + s.n * 0.15)
+      })
     } else if (s.id === 'power') {
       for (let i = 0; i < Math.min(5, s.n - 1); i++) sound(250 + i * 300, () => {
         sfx.fx('power')
@@ -363,9 +456,26 @@ export class Acts {
     for (let n = 0; n < 4; n++) this.wave(() => h.head(i).addScaledVector(h.out(i), -0.5), n % 2 ? '#ffffff' : '#ff3b4e', 1.7, 0.25, delay + 450 + n * 260, 620)
   }
 
+  /** 동전이 높이 떴다가 떨어져 결과를 보여준다. */
+  flip(who: number, heads: boolean) {
+    const h = this.h, m = coin(), o = h.out(who), at = h.head(who).addScaledVector(o, -1.1).addScaledVector(new THREE.Vector3(o.z, 0, -o.x), 0.3).setY(0.75), color = heads ? '#4fd67a' : '#ff5a3c'
+    this.prop(m, 0, 2650, (k) => {
+      const air = part(k, 0.08, 0.62), tada = Math.sin(part(k, 0.62, 0.74) * PI) * 0.4
+      this.face(m)
+      m.position.copy(at)
+      m.position.y += Math.sin(air * PI) * 1.05 + Math.abs(Math.sin(part(k, 0.62, 0.74) * PI)) * 0.12
+      // 정해진 면이 카메라를 보고 멈춘다.
+      m.rotateX((1 - air) * PI * 14 + (heads ? 0 : PI))
+      if (!heads) m.rotateZ(PI)
+      m.scale.setScalar((1.25 + tada) * pop(k, 0.06, 0.95))
+    })
+    this.at(210, () => sfx.fx('coin'))
+    this.at(1640, () => { sfx.fx('land'); this.boom(at.clone().addScaledVector(o, 0.3), color, 2); h.burst(at, color, 16, 2.4, 0.07, 0.8); if (!heads) h.shake(0.5) })
+  }
+
   // ---------- 카드를 쓰는 순간 ----------
-  /** who가 카드를 썼다. aimed는 지명수배처럼 겨누는 사람. */
-  card(id: CardId, who: number, aimed: number) {
+  /** who가 카드를 썼다. aimed는 지명수배나 소매치기처럼 겨누는 사람, fangs는 훔친 것이 흡혈인지. */
+  card(id: CardId, who: number, aimed: number, fangs = false) {
     const h = this.h, gun = h.gun, D = CARD_OUT, side = () => { const o = h.out(who); return new THREE.Vector3(o.z, 0, -o.x) }
     const loaded = LOADED[id]?.()
     if (loaded) {
@@ -390,6 +500,44 @@ export class Acts {
       })
       for (const t of [380, 560, 740]) this.at(D + t, () => { sfx.fx('beer'); h.burst(at(), '#ffffff', 4, 0.9, 0.07, 0.6) })
       this.at(IMPACT.beer!, () => { sfx.card(); h.burst(h.head(who).addScaledVector(h.out(who), -1), '#7df0a0', 16, 2, 0.08, 0.9) })
+    } else if (id === 'insure') {
+      const m = deed(), at = h.head(who).addScaledVector(h.out(who), -1.2).setY(0.95)
+      this.prop(m, D, 900, (k) => { this.face(m); m.position.copy(at); m.rotateZ((1 - part(k, 0, 0.3)) * 0.8); m.scale.setScalar((1.2 + Math.sin(part(k, 0.35, 0.5) * PI) * 0.25) * pop(k, 0.18, 0.88)) })
+      this.at(D + 380, () => { sfx.fx('insure'); this.boom(at.clone().addScaledVector(h.out(who), 0.25), '#ff3b4e', 1.5) })
+    } else if (id === 'toast') {
+      // 저마다 잔을 들어 가운데서 부딪친 뒤 돌아가 마신다.
+      const mid = new THREE.Vector3(0, 1.35, 0)
+      for (const i of h.alive()) {
+        const m = mug(), o = h.out(i), home = h.head(i).addScaledVector(o, -0.8).addScaledVector(temple(o), 0.25), meet = mid.clone().addScaledVector(o, 0.42)
+        this.prop(m, D - 100, 1550, (k) => {
+          const go = smooth(part(k, 0.12, 0.42)), back = smooth(part(k, 0.5, 0.68)), drink = smooth(part(k, 0.68, 0.76)) * (1 - smooth(part(k, 0.9, 0.97)))
+          m.position.copy(this.along(home, meet, go - back, 0.25))
+          m.position.y += drink * 0.22
+          this.face(m)
+          m.rotateZ(Math.sin(part(k, 0.36, 0.5) * PI) * 0.35 + drink * 1.1)
+          m.scale.setScalar(1.35 * pop(k, 0.1, 0.94))
+        })
+        this.at(IMPACT.beer!, () => h.burst(h.head(i).addScaledVector(o, -0.8), '#7df0a0', 9, 1.8, 0.08, 0.9))
+      }
+      this.at(D + 540, () => { sfx.fx('toast'); h.shake(0.25); this.boom(mid, '#ffd23a', 1.7); h.burst(mid, '#ffffff', 16, 2.6, 0.09, 0.9); h.burst(mid, '#ffe08a', 12, 2.2, 0.07, 0.8) })
+      for (const t of [980, 1140]) this.at(D + t, () => sfx.fx('beer'))
+    } else if (id === 'thief' && aimed >= 0) {
+      const m = glove(), prize = fangs ? bat() : badgeShield(), a = h.head(who).addScaledVector(h.out(who), -0.8), b = h.head(aimed).addScaledVector(h.out(aimed), -0.7), start = D + 50, whole = STEAL.back - start
+      prize.position.set(0, 0.42, 0.05)
+      prize.visible = false
+      m.add(prize)
+      this.prop(m, start, whole + 150, (k) => {
+        const ms = k * (whole + 150), reach = STEAL.grab - start, go = smooth(part(ms, 0, reach - 60)), back = smooth(part(ms, reach + 120, whole))
+        prize.visible = ms > reach
+        this.face(m)
+        m.position.copy(this.along(a, b, go - back, 0.9))
+        // 갈 때는 살금살금, 잡을 때는 움찔한다.
+        m.rotateZ(Math.sin(go * PI * 5) * 0.25 * (1 - back) + back * PI * 2)
+        m.scale.setScalar((1.7 + Math.sin(part(ms, reach - 80, reach + 120) * PI) * 0.6) * pop(k, 0.12, 0.92))
+      })
+      this.at(D, () => sfx.fx('thief'))
+      this.at(STEAL.grab, () => { sfx.pop(); this.boom(b, '#ffffff', 1.4) })
+      this.at(STEAL.back, () => { sfx.fx(fangs ? 'vampire' : 'shield'); h.burst(a, fangs ? '#b58cff' : '#bfeaff', 14, 2.2, 0.08, 0.8) })
     } else if (id === 'extra') {
       const m = round()
       this.prop(m, D, 750, (k) => { m.position.copy(gun.position); m.position.y += 1.5 * (1 - k * k); m.rotation.set(PI / 2, 0, k * 12); m.scale.setScalar(1.5 * pop(k, 0.2, 0.85)) }, () => { sfx.fx('extra'); h.kick(1); h.burst(gun.position, '#ff5a3c', 14, 2.2, 0.08, 0.6) })
