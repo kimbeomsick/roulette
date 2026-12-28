@@ -6,6 +6,8 @@ export const CHAMBERS = 6
 /** 이만큼 살아 있거나 이 차례가 지나면 실탄이 2발씩 들어가 판이 늘어지지 않는다. */
 export const CROWD = 5
 export const SUDDEN_TURN = 30
+/** 한 사람이 돌림판에 연달아 걸릴 수 있는 횟수 */
+export const MAX_STREAK = 3
 /** 방장이 고르는 실탄 수. 0은 사람 수에 맞춰 1~2발로 자동 */
 export const RATES = [0, 1, 2, 3, 4, 5]
 
@@ -56,6 +58,8 @@ export interface Game {
   /** 지금 차례와 직전에 쏜 사람의 자리. 없으면 -1 */
   cur: number
   prev: number
+  /** cur가 돌림판에 연달아 걸린 횟수 */
+  streak: number
   /** 최근에 쏜 순서. 앞이 가장 최근이고 같은 사람은 한 번만 들어간다. */
   trail: number[]
   /** 실탄이 떨어져 이번 차례에 새로 장전했는지 */
@@ -91,7 +95,7 @@ const load = (live: number, rng: Rng) => shuffle(Array.from({ length: CHAMBERS }
 export function newGame(seats: Pick<Player, 'id' | 'name' | 'char' | 'bot'>[], rng: Rng, rate = 0, hp = MAX_HP): Game {
   return {
     players: seats.map(({ id, name, char, bot }) => ({ id, name, char, bot, hp, shield: false, magnet: 0, bonus: false, vampire: false, stats: { lived: 0, taken: 0, pranks: 0, dares: 0, out: 0 } })),
-    chambers: load(rate || (seats.length >= CROWD ? 2 : 1), rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, prev: -1, trail: [], reloaded: false, note: '', turn: 0, again: false,
+    chambers: load(rate || (seats.length >= CROWD ? 2 : 1), rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, prev: -1, streak: 0, trail: [], reloaded: false, note: '', turn: 0, again: false,
   }
 }
 export const alive = (g: Game) => g.players.filter((p) => p.hp > 0)
@@ -105,10 +109,10 @@ function richest(g: Game, not: number) {
   return g.players.flatMap((p, i) => (i !== not && p.hp > 0 && p.hp === top ? [i] : []))
 }
 
-/** 돌림판 칸의 크기. 셋 이상 남으면 방금 쏜 사람은 빠진다. */
+/** 돌림판 칸의 크기. 셋 이상 남으면 방금 쏜 사람은 빠지고, 둘이 남아도 연달아 MAX_STREAK번 걸린 사람은 한 번 쉰다. */
 export function weights(g: Game): number[] {
   const many = alive(g).length > 2
-  return g.players.map((p, i) => (p.hp <= 0 || (many && i === g.prev) ? 0 : p.magnet > 0 ? 3 : 1))
+  return g.players.map((p, i) => (p.hp <= 0 || (many && i === g.prev) || (g.streak >= MAX_STREAK && i === g.cur) ? 0 : p.magnet > 0 ? 3 : 1))
 }
 
 /** 돌림판을 돌려 다음 사람을 정하고 카드를 나눠 준다. */
@@ -122,6 +126,7 @@ export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
   g.note = ''
   g.reloaded = !liveCount(g)
   if (g.reloaded) g.chambers = load(g.rate || (g.turn > SUDDEN_TURN || alive(g).length >= CROWD ? 2 : 1), rng)
+  g.streak = winner === g.cur ? g.streak + 1 : 1
   g.cur = winner
   for (const p of g.players) if (p.magnet > 0) p.magnet--
   const p = g.players[winner]

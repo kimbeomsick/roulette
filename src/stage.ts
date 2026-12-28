@@ -209,6 +209,8 @@ function sliceFrame(from: number, size: number) {
   const fan = (t: number) => {
     const r = WHEEL_R - t, cut = Math.asin(t / r), tip = t / Math.sin(size / 2), n = Math.ceil(size * 24)
     const at = (d: number, a: number) => new THREE.Vector2(Math.sin(a) * d, Math.cos(a) * d)
+    // 한 사람만 남은 돌림판은 칸이 원 하나다.
+    if (size > PI * 1.99) return Array.from({ length: 96 }, (_, i) => at(r, (i / 96) * PI * 2))
     return [at(tip, from + size / 2), ...Array.from({ length: n + 1 }, (_, i) => at(r, from + cut + ((size - cut * 2) * i) / n))]
   }
   const slab = (shape: THREE.Shape, top: number, depth: number, color: string) => {

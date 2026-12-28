@@ -1,6 +1,6 @@
 // 봇끼리 수천 판을 돌려 규칙이 깨지지 않는지, 한 판이 얼마나 걸리는지 본다.
 import assert from 'node:assert/strict'
-import { RATES, alive, awards, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, MAX_HP, type CardId, type Game } from '../src/engine.ts'
+import { RATES, alive, awards, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
 const rng = Math.random
 const SEC = Number(process.argv[2] ?? 13) // 사람 기준 한 차례에 걸리는 초
 
@@ -42,6 +42,14 @@ g = Object.assign(rig(['reflect'], false), { chambers: [false, true, false] }); 
 g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fire(g, rng); retry(g); s = fire(g, rng); assert(g.players[0].bonus); assert(!canRetry(g, s))
 g.players[1].hp = g.players[2].hp = 0; spin(g, rng); assert.equal(g.hand.length, 4); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, true] }); assert(!canRetry(g, fire(g, rng)))
+
+// 둘이 남고 한쪽에 자석이 붙어도 연달아 3번까지만 걸린다
+{
+  const g = newGame(seat(2), rng)
+  let run = 0, last = -1, top = 0
+  for (let k = 0; k < 5000; k++) { g.players[0].magnet = 3; const { winner } = spin(g, rng); run = winner === last ? run + 1 : 1; last = winner; top = Math.max(top, run) }
+  assert.equal(top, MAX_STREAK)
+}
 
 /** 한 차례를 끝까지. 한 번 더 당기는 것까지 포함한다. */
 function shoot(g: Game) {
