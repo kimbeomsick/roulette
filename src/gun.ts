@@ -1,7 +1,7 @@
-// assets의 RetroWeaponPack 총을 불러와 이 게임의 그림체(만화 명암, 외곽선)와 크기로 맞춘다.
+// assets의 RetroWeaponPack 총을 불러와 이 게임의 재질과 크기로 맞춘다.
 import * as THREE from 'three'
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js'
-import { outline, sealed, toon } from './kit.ts'
+import { outline, sealed } from './kit.ts'
 
 /** 컨셉별 총. turn은 총구를 +z로 돌리는 각도, size는 총 길이 */
 const GUNS = [
@@ -11,7 +11,7 @@ const GUNS = [
 ]
 /** 총구 위치 */
 export const MUZZLE = new THREE.Vector3(0, 0.1, 1)
-/** 효과가 걸리면 이 외곽선 색이 바뀐다. */
+/** 효과가 걸리면 이 외곽선이 그 색으로 나타난다. */
 export const gunLine = outline('#14101c', 0.03)
 
 async function build(theme: number): Promise<THREE.Group> {
@@ -23,7 +23,8 @@ async function build(theme: number): Promise<THREE.Group> {
   map.colorSpace = THREE.SRGBColorSpace
   map.magFilter = THREE.NearestFilter
   // 원본 그림이 어두워서 밝게 올린다.
-  const skin = toon({ map, color: new THREE.Color(2.6, 2.6, 2.7) }), shell = toon({ color: '#d63a34' })
+  const metal = { metalness: 0.45, roughness: 0.42, fog: false }
+  const skin = new THREE.MeshStandardMaterial({ ...metal, map, color: new THREE.Color(2.6, 2.6, 2.7) }), shell = new THREE.MeshStandardMaterial({ ...metal, color: '#d63a34' })
   src.updateMatrixWorld(true)
   const box = new THREE.Box3().setFromObject(src, true), len = box.max.x - box.min.x, s = size / len
   const fit = new THREE.Matrix4().makeRotationY(turn).scale(new THREE.Vector3(s, s, s))

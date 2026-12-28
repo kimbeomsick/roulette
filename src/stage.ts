@@ -8,7 +8,8 @@ import { FILTERS, RES, Retro } from './retro.ts'
 import type { View } from './room.ts'
 import { sfx } from './sound.ts'
 import { THEMES } from './themes.ts'
-import { FLOOR, LOOKS, buildWorld } from './world.ts'
+import { surround } from './surface.ts'
+import { FLOOR, LAMP_Y, LOOKS, buildWorld } from './world.ts'
 
 const PI = Math.PI
 /** 체력 교환: 하트가 떠오르는 시간, 날아가는 시간(ms). 합이 IMPACT.swap과 같다. */
@@ -21,21 +22,41 @@ const BREAK_AT = 700, BREAK_GAP = 380
 const narrow = () => innerWidth <= 760 && (innerHeight > 520 || innerWidth < 560)
 /** 고른 카드를 크게 보여준 뒤 총에 효과가 붙는 때 */
 const CARD_IN = 1250
+/** 전등 밝기 */
+const LAMP = 190
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
+/** 테이블 위 전등 하나가 방을 밝히고, 구석에는 희미한 색빛만 남는다. */
 function lights(scene: THREE.Scene, theme: number, shadow: boolean) {
-  const look = LOOKS[theme]
-  const sun = new THREE.DirectionalLight(look.sun, 2.6)
-  sun.position.set(4, 10, 6)
+  const look = LOOKS[theme], lamp = new THREE.SpotLight(look.sun, LAMP, 0, 1.12, 0.75)
+  lamp.position.set(0, LAMP_Y - 0.3, 0)
   if (shadow) {
-    sun.castShadow = true
-    sun.shadow.mapSize.set(2048, 2048)
-    Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, far: 30 })
-    sun.shadow.normalBias = 0.04
+    lamp.castShadow = true
+    lamp.shadow.mapSize.set(2048, 2048)
+    lamp.shadow.camera.near = 1
+    lamp.shadow.camera.far = 20
+    lamp.shadow.normalBias = 0.03
+    lamp.shadow.radius = 5
   }
-  const all = [sun, new THREE.HemisphereLight('#ffffff', look.fill, 1.5)]
+  const glows = look.glows.map(([color, x, y, z]) => { const p = new THREE.PointLight(color, 45, 13); p.position.set(x, y, z); return p })
+  const all = [lamp, new THREE.HemisphereLight(look.fill, look.floor, 0.9), ...glows]
   scene.add(...all)
+  scene.fog = new THREE.Fog(look.fog, 13, 34)
   return all
+}
+/** 초상화용 조명 */
+function studioLights(scene: THREE.Scene, theme: number) {
+  const key = new THREE.DirectionalLight(LOOKS[theme].sun, 2.4), rim = new THREE.DirectionalLight(LOOKS[theme].fill, 3)
+  key.position.set(3, 6, 6)
+  rim.position.set(-4, 4, -4)
+  scene.add(key, rim, new THREE.HemisphereLight('#ffffff', LOOKS[theme].fill, 0.7))
+}
+/** 캐릭터에 비칠 주변 빛을 장면에 건다. */
+function dress(r: THREE.WebGLRenderer, scene: THREE.Scene, theme: number, power: number) {
+  const env = surround(r, LOOKS[theme].sun, LOOKS[theme].fill)
+  scene.environment = env.texture
+  scene.environmentIntensity = power
+  return env
 }
 function makeChar(theme: number, char: number) {
   const k = new Kit(), c = THEMES[theme].chars[char]
@@ -96,10 +117,11 @@ function shoot(theme: number, char: number) {
     cam.lookAt(0, 1.22, 0)
     studio = { r, cam }
   }
-  const scene = new THREE.Scene()
-  lights(scene, theme, false)
+  const scene = new THREE.Scene(), env = dress(studio.r, scene, theme, 0.8)
+  studioLights(scene, theme)
   scene.add(makeChar(theme, char))
   studio.r.render(scene, studio.cam)
+  env.dispose()
   out = document.createElement('canvas')
   out.width = out.height = 256
   out.getContext('2d')!.drawImage(studio.r.domElement, 0, 0)
@@ -222,6 +244,9 @@ export class Stage {
   private look = new THREE.Vector3()
   private set: THREE.Object3D[] = []
   private theme = -1
+  private env: THREE.WebGLRenderTarget | null = null
+  private lamp: THREE.SpotLight | undefined
+  private dust: THREE.Object3D | undefined
   private cast: Actor[] = []
   private castKey = ''
   private wheel = new THREE.Group()
@@ -256,6 +281,7 @@ export class Stage {
   constructor() {
     this.r.setPixelRatio(Math.min(devicePixelRatio, 2))
     this.r.shadowMap.enabled = true
+    this.r.toneMapping = THREE.NeutralToneMapping
     this.r.domElement.id = 'stage'
     document.body.prepend(this.r.domElement)
     this.scene.add(this.wheel, this.gun, this.pin, this.flash)
@@ -328,10 +354,14 @@ export class Stage {
     if (theme === this.theme) return
     this.theme = theme
     this.scene.remove(...this.set)
-    this.set.forEach((o) => o instanceof THREE.DirectionalLight && o.dispose())
+    this.set.forEach((o) => o instanceof THREE.Light && o.dispose())
     const world = buildWorld(theme)
     this.scene.add(world)
     this.set = [world, ...lights(this.scene, theme, true)]
+    this.lamp = this.set[1] as THREE.SpotLight
+    this.dust = world.getObjectByName('dust')
+    this.env?.dispose()
+    this.env = dress(this.r, this.scene, theme, 1.15)
     ;(this.scene.background as THREE.Texture | null)?.dispose()
     this.scene.background = skyOf(theme)
     this.gun.clear()
@@ -368,7 +398,9 @@ export class Stage {
       this.cast.forEach((a) => this.scene.remove(a.seat))
       this.cast = people.map((p, i) => {
         const angle = ((i - me) / people.length) * PI * 2, seat = new THREE.Group(), stool = new Kit()
-        stool.tube(LOOKS[theme].rim, [0, -0.12, 0], 0.55, 0.5, 0.2)
+        stool.grain = LOOKS[theme].grain
+        stool.wobble = false
+        stool.tube(LOOKS[theme].rim, [0, -0.12, 0], 0.55, 0.5, 0.2, undefined, 20)
         stool.tube(LOOKS[theme].plank, [0, (FLOOR - SEAT_Y) / 2 - 0.1, 0], 0.13, 0.3, SEAT_Y - FLOOR - 0.15)
         const model = p.char < 0 ? new THREE.Group() : makeChar(theme, p.char)
         const hearts = Array.from({ length: full }, (_, h): Heart => {
@@ -710,10 +742,14 @@ export class Stage {
     if (this.slide) this.slide.position.z = v?.phase === 'result' && v.shot?.hit ? -0.3 * this.kick : 0
     // 걸린 효과가 있으면 총 테두리가 그 색으로 번쩍인다. 여러 색이면 돌아가며 바뀐다.
     const lit = this.badges[Math.floor(t * 1.4) % (this.badges.length || 1)]
-    gunLine.color.set(lit ? KIND[CARDS[lit.id].kind] : '#14101c')
+    gunLine.visible = !!lit
+    if (lit) gunLine.color.set(KIND[CARDS[lit.id].kind])
     if (lit && !calm) gunLine.color.multiplyScalar(1 + Math.sin(t * 9) * 0.25)
     this.kick *= Math.exp(-dt * 6)
     this.flash.intensity *= Math.exp(-dt * 14)
+    // 낡은 전등이 은은하게 흔들리다가 가끔 깜박인다.
+    if (this.lamp && !calm) this.lamp.intensity = LAMP * (0.97 + Math.sin(t * 7.3) * Math.sin(t * 3.1) * 0.03 - (Math.sin(t * 0.9) > 0.985 && Math.sin(t * 60) > 0 ? 0.3 : 0))
+    if (this.dust && !calm) { this.dust.rotation.y = t * 0.02; this.dust.position.y = Math.sin(t * 0.15) * 0.4 }
 
     this.puffs = this.puffs.filter((p) => {
       p.life -= dt

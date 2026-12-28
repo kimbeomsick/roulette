@@ -1,19 +1,18 @@
-// 3D 모양을 만드는 도구. 만화 같은 명암과 검은 외곽선이 자동으로 붙는다. 같은 모양과 색은 돌려쓴다.
+// 3D 모양을 만드는 도구. 같은 모양과 색은 돌려쓴다.
 import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { clay, grim, type Grain } from './surface.ts'
 
 const INK = '#14101c'
-const steps = new THREE.DataTexture(new Uint8Array([120, 190, 255]), 3, 1, THREE.RedFormat)
-steps.needsUpdate = true
 const mats = new Map<string, THREE.Material>()
 const geos = new Map<string, THREE.BufferGeometry>()
-export function paint(color: string, glow = false): THREE.Material {
-  const key = color + glow
-  if (!mats.has(key)) mats.set(key, glow ? new THREE.MeshBasicMaterial({ color }) : new THREE.MeshToonMaterial({ color, gradientMap: steps }))
+/** grain을 주면 배경용 거친 재질 */
+export function paint(color: string, glow = false, grain?: Grain, wobble = false): THREE.Material {
+  const key = [color, glow, grain, wobble].join()
+  if (!mats.has(key)) mats.set(key, glow ? new THREE.MeshBasicMaterial({ color, fog: false }) : grain ? grim(color, grain, wobble) : clay(color))
   return mats.get(key)!
 }
-export const toon = (o: THREE.MeshToonMaterialParameters) => new THREE.MeshToonMaterial({ ...o, gradientMap: steps })
 /** 모양을 살짝 부풀려 뒷면만 그리는 외곽선 */
 export function outline(color: string, thick: number) {
   const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide })
@@ -59,27 +58,32 @@ type V3 = [number, number, number]
 export class Kit {
   group = new THREE.Group()
   glow = false
+  /** 하트에 검은 외곽선을 두를지. 하트만은 어디서든 잘 보여야 한다. */
   line = true
+  /** 정하면 배경용 거친 재질로, 각을 줄여서 만든다. */
+  grain?: Grain
+  wobble = true
   private put(g: THREE.BufferGeometry, color: string, p: V3, r: V3 = [0, 0, 0], shell = g) {
-    const m = new THREE.Mesh(g, paint(color, this.glow))
+    const m = new THREE.Mesh(g, paint(color, this.glow, this.grain, this.wobble))
     m.position.set(...p)
     m.rotation.set(...r)
     m.castShadow = !this.glow
     m.receiveShadow = !this.glow
-    if (this.line) m.add(new THREE.Mesh(shell, hull))
+    if (this.line && shell !== g) m.add(new THREE.Mesh(shell, hull))
     this.group.add(m)
     return m
   }
   /** 공. 크기를 셋 주면 찌그러진 공 */
   ball(color: string, p: V3, r: number | V3, rot?: V3) {
     const s: V3 = typeof r === 'number' ? [r, r, r] : r
-    return this.put(geo('s' + s, () => new THREE.SphereGeometry(1, 28, 20).scale(...s)), color, p, rot)
+    const [w, h] = this.grain ? [10, 7] : [32, 24]
+    return this.put(geo(`s${s},${w}`, () => new THREE.SphereGeometry(1, w, h).scale(...s)), color, p, rot)
   }
   box(color: string, p: V3, s: V3, rot?: V3) {
     return this.put(geo('b' + s, () => new RoundedBoxGeometry(...s, 3, Math.min(...s) * 0.22)), color, p, rot)
   }
   /** 원기둥. 위 반지름을 0으로 하면 뿔 */
-  tube(color: string, p: V3, top: number, bottom: number, h: number, rot?: V3, sides = 24) {
+  tube(color: string, p: V3, top: number, bottom: number, h: number, rot?: V3, sides = this.grain ? 9 : 32) {
     return this.put(geo(`c${top},${bottom},${h},${sides}`, () => new THREE.CylinderGeometry(top, bottom, h, sides)), color, p, rot)
   }
   ring(color: string, p: V3, r: number, thick: number, rot?: V3, arc = Math.PI * 2) {
@@ -92,7 +96,7 @@ export class Kit {
     const g = geo(`h${r},${part}`, () => heartGeo(r, part))
     return this.put(g, color, p, undefined, geo(`hs${r},${part}`, () => sealed(g)))
   }
-  /** 외곽선 없이 그린다. 입이나 무늬처럼 작은 것에 쓴다. */
+  /** 외곽선 없이 그린다. */
   plain(work: () => void) { this.line = false; work(); this.line = true }
   lit(work: () => void) { this.glow = true; this.line = false; work(); this.glow = false; this.line = true }
 
