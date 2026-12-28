@@ -288,7 +288,8 @@ function panel(v: View) {
   }
   if (v.phase === 'result' && v.shot!.steps.length > 1) return '<p>총에 걸린 효과가 차례로 터진다</p>'
   if (v.phase === 'result') return `<div class="lines">${(v.shot!.lines.length ? v.shot!.lines : ['살았다']).map((l) => `<p>${esc(l)}</p>`).join('')}</div>`
-  return `<p class="win">${esc(v.players.find((x) => x.hp > 0)!.name)} 승리!</p>${podium(v)}<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
+  const winner = v.players.find((x) => x.hp > 0)
+  return `<p class="win">${winner ? `${esc(winner.name)} 승리!` : '모두 탈락, 무승부!'}</p>${podium(v)}<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
 }
 function board(v: View) {
   const land = v.phase === 'fx' ? IMPACT[v.shot!.steps[v.step].id] : v.phase === 'aim' ? IMPACT.beer : 0
@@ -303,7 +304,7 @@ function board(v: View) {
 
 const helpHtml = () => `<div class="help" role="dialog" aria-label="게임 방법"><div>
   <h2>게임 방법</h2>
-  <ol><li>돌림판이 다음 사람을 정한다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 자기에게 방아쇠를 당긴다. 터지면 총에 쌓인 효과를 전부 받는다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>안 터졌으면 한 번 더 당길 수 있다. 또 살면 다음 차례에 카드를 4장 받는다.</li><li>쏠 때마다 탄창이 한 발씩 줄고, 실탄이 다 떨어지면 새로 장전한다.</li><li>체력이 다 떨어지면 탈락한다. 마지막까지 남으면 이긴다.</li></ol>
+  <ol><li>돌림판이 다음 사람을 정한다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 자기에게 방아쇠를 당긴다. 터지면 총에 쌓인 효과를 전부 받는다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>안 터졌으면 한 번 더 당길 수 있다. 또 살면 다음 차례에 카드를 4장 받는다.</li><li>쏠 때마다 탄창이 한 발씩 줄고, 실탄이 다 떨어지면 새로 장전한다.</li><li>체력이 다 떨어지면 탈락한다. 마지막까지 남으면 이기고, 남은 사람이 한꺼번에 탈락하면 무승부다.</li></ol>
   <ul>${(Object.keys(CARDS) as CardId[]).map((id) => `<li class="${CARDS[id].kind}"><b>${CARDS[id].icon} ${CARDS[id].name}</b> ${CARDS[id].text}</li>`).join('')}</ul>
   <button class="main" data-do="help">닫기</button></div></div>`
 

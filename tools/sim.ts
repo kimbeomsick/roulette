@@ -12,7 +12,12 @@ g = rig(['power', 'magnet'], false); fire(g, rng); assert.deepEqual(g.effects, [
 g = rig(['soft']); fire(g, rng); assert.equal(g.players[0].hp, 3)
 g = rig(['reflect']); fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[1].hp, 2)
 g = rig([]); g.players[0].shield = true; fire(g, rng); assert.equal(g.players[0].hp, 3); assert.equal(g.players[0].shield, false)
-g = rig(['shard']); g.players[1].hp = g.players[2].hp = 1; fire(g, rng); assert.equal(alive(g).length, 3)
+// 파편과 길동무는 체력 1인 사람도 맞혀 탈락시키고, 보호막에는 막힌다. 남은 사람이 전부 탈락할 수도 있다
+for (const id of ['shard', 'buddy'] as const) {
+  g = rig([id]); g.players[1].hp = g.players[2].hp = 1; { const s = fire(g, rng); assert.equal(alive(g).length, 2); assert.deepEqual(s.steps.map((x) => x.id), ['hit', id]) }
+  g = rig([id]); g.players[1].hp = 0; g.players[2].hp = 1; g.players[2].shield = true; fire(g, rng); assert.equal(g.players[2].hp, 1); assert(!g.players[2].shield)
+  g = rig([id]); g.players[0].hp = g.players[2].hp = 1; g.players[1].hp = 0; fire(g, rng); assert.equal(alive(g).length, 0)
+}
 g = rig(['swap']); g.players[1].hp = g.players[2].hp = 1; { const s = fire(g, rng); assert.equal(g.players[0].hp, 1); const t = s.steps.at(-1)!; assert.equal(t.from, 0); assert.equal(g.players[t.to].hp, 2) }
 // 실탄도 한 발씩 줄고, 실탄이 남아 있으면 이어서 쓴다
 g = Object.assign(rig([]), { chambers: [true, false, true] }); fire(g, rng); assert.deepEqual(g.chambers, [false, true]); spin(g, rng); assert(!g.reloaded); assert.equal(g.chambers.length, 2)
@@ -47,6 +52,7 @@ function shoot(g: Game) {
 }
 for (const n of [2, 3, 4, 5, 6, 7, 8]) {
   const turns: number[] = [], firstOut: number[] = [], wins = Array(n).fill(0)
+  let draws = 0
   for (let k = 0; k < 4000; k++) {
     const g = newGame(seat(n), rng)
     let out = 0
@@ -57,17 +63,17 @@ for (const n of [2, 3, 4, 5, 6, 7, 8]) {
       assert(id !== 'shield' || !shield[winner])
       if (id !== 'pass') shoot(g)
       assert(g.effects.length === g.owners.length)
-      assert(alive(g).length >= 1 && g.players.every((p) => p.hp >= 0 && p.hp <= MAX_HP))
+      assert(g.players.every((p) => p.hp >= 0 && p.hp <= MAX_HP))
       if (!out && alive(g).length < n) out = g.turn
       assert(g.turn < 1000)
     }
     assert(awards(g.players).every((a) => a.who.length))
-    assert.equal(g.players.filter((p) => p.stats.out).length, n - 1)
-    turns.push(g.turn); firstOut.push(out); wins[g.players.findIndex((p) => p.hp > 0)]++
+    assert.equal(g.players.filter((p) => p.stats.out).length, n - alive(g).length)
+    turns.push(g.turn); firstOut.push(out); if (alive(g).length) wins[g.players.findIndex((p) => p.hp > 0)]++; else draws++
   }
   turns.sort((a, b) => a - b)
   const q = (x: number) => { const t = turns[Math.floor(x * turns.length)]; return `${t}차례 ${(t * SEC / 60).toFixed(1)}분` }
-  console.log(`${n}명 | 짧은 판 ${q(0.1)} | 보통 ${q(0.5)} | 긴 판 ${q(0.9)} | 첫 탈락 평균 ${(firstOut.reduce((a, b) => a + b) / 4000).toFixed(0)}차례 | 승률 ${(Math.min(...wins) / 40).toFixed(0)}~${(Math.max(...wins) / 40).toFixed(0)}%`)
+  console.log(`${n}명 | 짧은 판 ${q(0.1)} | 보통 ${q(0.5)} | 긴 판 ${q(0.9)} | 첫 탈락 평균 ${(firstOut.reduce((a, b) => a + b) / 4000).toFixed(0)}차례 | 승률 ${(Math.min(...wins) / 40).toFixed(0)}~${(Math.max(...wins) / 40).toFixed(0)}% | 무승부 ${(draws / 40).toFixed(1)}%`)
 }
 assert.equal(newGame(seat(4), rng, 2, 5).players[0].hp, 5)
 // 실탄 비율을 직접 고른 판

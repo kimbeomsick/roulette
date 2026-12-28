@@ -14,7 +14,7 @@ export interface Card { name: string; icon: string; kind: 'bad' | 'good' | 'odd'
 export const CARDS: Record<CardId, Card> = {
   power: { name: '강장탄', icon: '💥', kind: 'bad', text: '맞으면 피해 +1', stack: true },
   extra: { name: '한 발 더', icon: '🔴', kind: 'bad', text: '지금 바로 실탄을 1발 더 넣는다', now: true },
-  shard: { name: '파편탄', icon: '✴️', kind: 'bad', text: '맞으면 다른 한 명도 피해 1 (탈락은 안 함)' },
+  shard: { name: '파편탄', icon: '✴️', kind: 'bad', text: '맞으면 다른 한 명도 피해 1 (같이 탈락할 수 있다)' },
   magnet: { name: '자석탄', icon: '🧲', kind: 'bad', text: '맞은 사람은 3바퀴 동안 돌림판 칸이 3배' },
   beer: { name: '맥주', icon: '🍺', kind: 'good', text: '지금 바로 마시고 내 체력 +1', now: true },
   soft: { name: '솜탄', icon: '🧸', kind: 'good', text: '맞아도 피해 −1' },
@@ -24,7 +24,7 @@ export const CARDS: Record<CardId, Card> = {
   respin: { name: '재장전', icon: '🔄', kind: 'good', text: '지금 바로 탄창을 6칸으로 다시 섞는다', now: true },
   clean: { name: '대청소', icon: '🧹', kind: 'good', text: '지금 총에 걸린 효과를 전부 없앤다', now: true },
   vampire: { name: '흡혈', icon: '🧛', kind: 'good', text: '다음에 남이 총에 맞아 다치면 내 체력 +1', now: true, party: true },
-  buddy: { name: '길동무탄', icon: '👻', kind: 'bad', text: '맞으면 체력이 제일 많은 다른 사람도 피해 1 (탈락은 안 함)', party: true },
+  buddy: { name: '길동무탄', icon: '👻', kind: 'bad', text: '맞으면 체력이 제일 많은 다른 사람도 피해 1 (같이 탈락할 수 있다)', party: true },
   wanted: { name: '지명수배', icon: '🎯', kind: 'odd', text: '나 말고 체력 1등의 돌림판 칸이 3바퀴 동안 3배', now: true, party: true },
   pass: { name: '떠넘기기', icon: '👉', kind: 'good', text: '이번엔 쏘지 않고 다음 사람에게 총을 넘긴다', now: true, party: true },
 }
@@ -234,11 +234,8 @@ export function fire(g: Game, rng: Rng): Shot {
   const hurt = n > 0 && strike('hit', target, n)
 
   const others = () => g.players.flatMap((p, i) => (p.hp > 0 && i !== target ? [i] : []))
-  /** 옆에서 같이 맞는 피해로는 탈락하지 않는다. */
-  const splash = (id: 'shard' | 'buddy', spots: number[]) => {
-    const able = spots.filter((i) => g.players[i].hp > 1)
-    if (able.length) strike(id, pick(able, rng), 1)
-  }
+  /** 옆에서 같이 맞는 피해로도 탈락한다. 그래서 전원이 한꺼번에 탈락하면 무승부다. */
+  const splash = (id: 'shard' | 'buddy', spots: number[]) => { if (spots.length) strike(id, pick(spots, rng), 1) }
   if (fx.includes('shard')) splash('shard', others())
   if (fx.includes('buddy')) splash('buddy', richest(g, target))
   if (hurt) g.players.forEach((p, i) => {
