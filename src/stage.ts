@@ -761,10 +761,11 @@ export class Stage {
       const scared = this.doomed(i, now)
       this.setFace(a, now < a.winceTill && a.hp > 0 ? 'wince' : scared ? 'terror' : a.hp <= 0 ? 'out' : 'open')
       if (a.face === 'terror' && !calm) {
-        // 눈동자가 총 쪽으로 쏠린 채 떨리고, 턱이 덜덜거린다.
+        // 눈동자가 총 쪽으로 쏠린 채 떨리고, 턱이 덜덜거린다. 도트답게 한 칸씩 끊어서 움직인다.
         const pupils = m.getObjectByName('pupils'), jaw = m.getObjectByName('jaw')
-        pupils?.position.set(0.045 + Math.sin(t * 47) * 0.01, Math.sin(t * 39) * 0.008, 0)
-        jaw?.scale.set(1 + Math.sin(t * 43) * 0.05, 1 + Math.sin(t * 34) * 0.1, 1)
+        const px = pupils?.userData.px ?? 0, tick = Math.floor(t * 14)
+        pupils?.position.set(px * (1.5 + (tick % 3 === 0 ? 0.5 : 0)), px * (tick % 4 === 1 ? 0.5 : 0), 0)
+        jaw?.scale.set(1, tick % 2 ? 1.12 : 1, 1)
         if (v!.phase !== 'aim') m.position.x += Math.sin(t * 60) * 0.014
       }
       a.sweat.forEach((d, n) => {
