@@ -1,6 +1,6 @@
 import './style.css'
 import { CARDS, CHAMBERS, HPS, RATES, awards, damageOf, type CardId, type StepId } from './engine.ts'
-import { CARD_OUT, IMPACT } from './acts.ts'
+import { CARD_OUT, IMPACT, liftDelay } from './acts.ts'
 import { MAX_PLAYERS, hostRoom, joinRoom, leaveNet, net, send, type Msg } from './net.ts'
 import { FILTERS, RES } from './retro.ts'
 import { EMOTES, act, announce, closeRoom, openRoom, type View } from './room.ts'
@@ -154,19 +154,29 @@ function emote(id: number, n: number) {
   setTimeout(() => el.remove(), 2200)
   sfx.pop()
 }
-let heart = 0
-/** 방아쇠 앞에서는 터질 확률만큼 화면이 어두워지고 심장이 빨리 뛴다. */
+let heart = 0, liftAt = 0
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+/** 총이 머리로 다가가기 시작하면 배경 소리가 멀어지고, 터질 확률만큼 화면이 어두워지고, 심장 소리가 점점 크고 빨라진다. */
 function tension(v: View | null) {
-  clearInterval(heart)
-  const on = v?.phase === 'aim' || v?.phase === 'more', risk = on ? v!.live / v!.left : 0
-  setMusic(v?.theme ?? 0, on)
-  dark.style.opacity = on ? String(0.25 + risk * 0.75) : '0'
-  if (!on) return
-  const gap = 1050 - risk * 650
-  dark.style.setProperty('--beat', `${gap}ms`)
-  const beat = () => { if (!document.hidden) sfx.beat(risk) }
+  clearTimeout(heart)
+  const now = performance.now()
+  if (v?.phase === 'aim' && now < liftAt) heart = window.setTimeout(() => tension(v), liftAt - now + 1)
+  const aim = v?.phase === 'aim' && now >= liftAt, on = aim || v?.phase === 'more', held = v?.phase === 'pull', risk = on || held ? v!.live / v!.left : 0
+  setMusic(v?.theme ?? 0, on || held || v?.phase === 'result' || v?.phase === 'fx')
+  dark.style.opacity = on || held ? String(Math.min(1, 0.4 + risk * 0.6 + (held ? 0.2 : 0))) : '0'
+  // 방아쇠를 당긴 순간에는 심장 소리마저 멎는다.
+  if (!aim) return
+  let n = 0
+  const beat = () => {
+    const swell = Math.min(1, n++ / 3), gap = (1050 - risk * 600) * (1 - swell * 0.3)
+    if (!document.hidden) {
+      sfx.beat(risk, swell)
+      stage.thump(0.4 + swell * 0.6)
+      if (!calm) dark.animate([{ transform: 'scale(1.06)' }, { transform: 'scale(1)', offset: 0.14 }, { transform: 'scale(1.04)', offset: 0.26 }, { transform: 'scale(1)', offset: 0.38 }, { transform: 'scale(1.06)' }], gap)
+    }
+    heart = window.setTimeout(beat, gap)
+  }
   beat()
-  heart = window.setInterval(beat, gap)
 }
 
 // ---------- 게임판 ----------
@@ -273,6 +283,7 @@ function panel(v: View) {
     const did = v.played ? `${CARDS[v.played].icon} ${CARDS[v.played].name} 장전` : v.again ? '한 번 더 당긴다!' : '카드 없이 간다'
     return `<p>${mine || v.note ? '' : `${who} · `}${v.note ? `${CARDS[v.played!].icon} ${esc(v.note)}` : did}</p>${mine ? '<button class="main fire" data-do="fire">방아쇠 당기기</button>' : '<p>숨 참는 중…</p>'}${bar}`
   }
+  if (v.phase === 'pull') return '<p class="hush">…</p>'
   const s = stepOf(v)
   if (s) {
     const c = STEP_CARD(s.id), trade = s.id === 'swap' ? [s.from, s.to] : []
@@ -332,6 +343,7 @@ function render(v: View) {
   const box = $('#myname') as HTMLInputElement | null
   if (typing !== null && box) { box.focus(); box.value = typing }
   stage.update(v, net.slot)
+  if (v.phase === 'aim' && was?.phase !== 'aim') liftAt = performance.now() + liftDelay(v.played)
   tension(v)
   if (v.phase === 'result') v.shot!.hit ? sfx.bang() : sfx.click()
   else if (v.phase === 'fx' && stepOf(v)!.id === 'swap') sfx.swap()

@@ -6,11 +6,17 @@ import { sfx } from './sound.ts'
 
 const PI = Math.PI
 /** 장면이 시작되고 체력이 실제로 바뀌는 때(ms). 하트와 글자가 여기에 맞춰 움직인다. */
-export const IMPACT: Partial<Record<StepId, number>> = { hit: 250, shield: 450, shard: 900, buddy: 1300, vampire: 1500, swap: 1650, beer: 2250 }
+export const IMPACT: Partial<Record<StepId, number>> = { hit: 250, shield: 450, shard: 1500, buddy: 1300, vampire: 1500, swap: 1650, beer: 2250 }
 /** 여러 사람이 나와서 넓게 비추는 장면 */
 export const WIDE: StepId[] = ['reflect', 'shard', 'buddy', 'vampire', 'swap']
 /** 크게 보여준 카드가 사라지고 연출이 시작되는 때(ms) */
 export const CARD_OUT = 1350
+
+/** 조준 단계가 시작되고 총을 머리로 들어 올리기까지(ms). 카드 연출이 끝나기를 기다린다. 심장 소리도 이때 시작한다. */
+export const liftDelay = (played: CardId | null) => (!played ? 250 : CARD_OUT + (played === 'beer' || played === 'wanted' ? 1550 : 950))
+
+/** 머리에서 총이 있는 쪽. 화면 오른쪽 관자놀이에서 카메라 쪽으로 조금 나온 방향 */
+export const temple = (out: THREE.Vector3) => new THREE.Vector3(-out.z, 0, out.x).multiplyScalar(0.8).addScaledVector(out, -0.6)
 
 /** 무대가 빌려주는 것 */
 export interface Host {
@@ -21,6 +27,7 @@ export interface Host {
   burst(from: THREE.Vector3, color: string, n: number, speed: number, size: number, life: number, grow?: number, fall?: number): void
   hurt(i: number): void
   kick(n: number): void
+  shake(n: number): void
   twirl(turns: number, ms: number): void
 }
 interface Prop { m: THREE.Object3D; t0: number; dur: number; run: (k: number, m: THREE.Object3D) => void; end?: () => void }
@@ -128,10 +135,8 @@ export class Acts {
   /** 정해진 때에 한 번 하는 일 */
   private at(ms: number, work: () => void) { this.prop(new THREE.Group(), 0, Math.max(1, ms), () => {}, work) }
   private face(m: THREE.Object3D) { m.quaternion.copy(this.h.cam.quaternion) }
-  private hover(i: number) {
-    const out = this.h.out(i)
-    return this.h.head(i).addScaledVector(out, -1).addScaledVector(new THREE.Vector3(out.z, 0, -out.x), -0.62).setY(0.72)
-  }
+  /** 총알이 멈춰 있는 곳. 총구와 머리 사이 */
+  private hover(i: number) { return this.h.head(i).addScaledVector(temple(this.h.out(i)), 1.15).setY(0.66) }
   private boom(p: THREE.Vector3, color: string, size: number, delay = 0) {
     const m = star(color)
     m.position.copy(p)
@@ -141,6 +146,20 @@ export class Acts {
     const k = new Kit()
     k.lit(() => k.ring(color, [0, 0, 0], 1, 0.025))
     this.prop(k.group, delay, dur, (p) => { this.face(k.group); k.group.position.copy(at()); k.group.scale.setScalar(Math.max(0.001, from + (to - from) * smooth(p))) })
+  }
+  /** 여러 조각이 사방으로 튀었다가 바닥에 한 번 튕긴다. */
+  private scatter(make: () => THREE.Object3D, from: THREE.Vector3, n: number, reach: number, floor: number, size: number, delay: number) {
+    for (let i = 0; i < n; i++) {
+      const m = make(), a = i * 2.4, far = reach * (0.45 + ((i * 37) % 60) / 100), end = from.clone().add(new THREE.Vector3(Math.sin(a) * far, 0, Math.cos(a) * far)).setY(floor)
+      const rest = end.clone().lerp(from, -0.25).setY(floor), high = 0.5 + (i % 4) * 0.3
+      this.prop(m, delay, 1000 + (i % 5) * 90, (k) => {
+        const fly = part(k, 0, 0.6), hop = part(k, 0.6, 1)
+        m.position.copy(hop ? this.along(end, rest, hop, 0.3) : this.along(from, end, 1 - (1 - fly) ** 1.6, high))
+        m.rotation.set(k * 14 + i, k * 11, i)
+        m.scale.setScalar(size * (1 - part(k, 0.85, 1)) + 0.001)
+      })
+      if (i % 3 === 0) this.at(delay + 600 + (i % 5) * 55, () => sfx.clink())
+    }
   }
   private along(a: THREE.Vector3, b: THREE.Vector3, k: number, high: number) {
     const p = a.clone().lerp(b, k)
@@ -175,26 +194,43 @@ export class Acts {
     const h = this.h, ball = this.ball, to = h.head(s.to), sound = (ms: number, work: () => void) => this.at(ms, work)
     const near = (i: number, d: number, y = 0) => { const p = h.head(i).addScaledVector(h.out(i), -d); p.y += y; return p }
     if (s.id === 'reflect') {
-      const m = mirror(), a = this.hover(s.from), hit = near(s.from, 0.75, 0.15), b = this.hover(s.to)
-      this.prop(m, 0, 1300, (k) => {
-        m.position.copy(near(s.from, 0.62, 0.15))
-        m.lookAt(a.clone().setY(m.position.y).lerp(h.cam.position, 0.3))
-        m.scale.setScalar(1.9 * pop(k, 0.2, 0.8))
-        m.rotateX(-Math.max(0, Math.sin(part(k, 0.38, 0.6) * PI)) * 0.5)
+      // 거울이 막아서고 → 총알이 파고들며 버티다가 → 튕겨서 테이블에 한 번 더 맞고 상대에게 간다.
+      const m = mirror(), a = this.hover(s.from), d = temple(h.out(s.from)), stand = h.head(s.from).addScaledVector(d, 0.72).setY(0.66), hit = stand.clone().addScaledVector(d, 0.2), b = this.hover(s.to)
+      const mid = hit.clone().lerp(b, 0.5).setY(0.4)
+      this.prop(m, 0, 1150, (k) => {
+        const land = part(k, 0, 0.22), press = part(k, 0.42, 0.98)
+        m.position.copy(stand).addScaledVector(d, -press * 0.14).setY(stand.y + (1 - land) ** 2 * 1.6)
+        m.lookAt(a.clone().setY(m.position.y))
+        m.rotateY((1 - land) * PI * 3)
+        m.rotateX(-press * 0.25 + Math.sin(press * 70) * 0.05 * press)
+        m.scale.setScalar(1.7 * Math.min(1, 0.2 + land))
       })
+      this.boom(stand.clone().addScaledVector(d, 0.25).setY(1.05), '#ffffff', 0.7, 260)
       if (ball) {
         ball.held = true
-        ball.size = 2.4
-        this.prop(new THREE.Group(), 0, 1700, (k) => {
-          const fly = part(k, 0.32, 0.85)
-          ball.look.copy(fly > 0 ? to : hit)
-          ball.m.position.copy(fly > 0 ? this.along(hit, b, smooth(fly), 1.6) : this.along(a, hit, part(k, 0.2, 0.32) ** 2, 0))
+        this.prop(new THREE.Group(), 0, 2350, (k) => {
+          const go = part(k, 0.13, 0.205), one = part(k, 0.49, 0.69), two = part(k, 0.69, 0.93)
+          ball.size = one > 0 ? 2.1 : 1.3
+          ball.look.copy(two ? to : one ? mid : stand)
+          ball.m.position.copy(two ? this.along(mid, b, two, 0.9) : one ? hit.clone().lerp(mid, one) : a.clone().lerp(hit, go * go))
+          if (go === 1 && !one) { ball.m.position.addScaledVector(d, Math.sin(k * 400) * 0.02); h.burst(hit, '#ffe9a8', 1, 2.2, 0.05, 0.35) }
+          if (one) h.burst(ball.m.position, '#a9e6ff', 1, 0.2, 0.09, 0.45, 0, 0)
         }, () => { ball.held = false; ball.goal.copy(b); ball.size = 1.15 })
       }
-      sound(545, () => { sfx.fx('reflect'); h.burst(hit, '#d8f3ff', 16, 3, 0.09, 0.7); this.boom(hit, '#ffffff', 1.5) })
+      sound(480, () => { sfx.ping(0); for (let n = 0; n < 3; n++) this.wave(() => hit, n % 2 ? '#ffffff' : '#7fd0ff', 0.2, 1.1, n * 190, 420) })
+      // 버티던 거울이 깨지면서 총알을 튕겨 낸다.
+      sound(1150, () => {
+        sfx.fx('reflect'); h.shake(0.7)
+        this.boom(hit, '#ffffff', 2)
+        h.burst(hit, '#d8f3ff', 18, 3.4, 0.08, 0.7)
+        this.scatter(make((k) => k.lit(() => k.tube('#bfeeff', [0, 0, 0], 0, 0.12, 0.26, [0, 0, 0], 3))), hit, 9, 1.8, 0.1, 1, 0)
+      })
+      sound(1620, () => { sfx.ping(1); h.shake(0.4); this.boom(mid, '#ffd23a', 1.3); h.burst(mid, '#ffd23a', 14, 3, 0.06, 0.6) })
+      sound(2190, () => { sfx.ping(2); this.boom(b, '#ff3b4e', 1.1) })
     } else if (s.id === 'power') {
       for (let i = 0; i < Math.min(5, s.n - 1); i++) sound(250 + i * 300, () => {
         sfx.fx('power')
+        h.shake(0.35 + i * 0.12)
         if (!ball) return
         ball.fire.visible = true
         ball.size += 0.45
@@ -204,25 +240,44 @@ export class Acts {
         h.burst(ball.goal, '#ff8a3d', 9, 2.2, 0.07, 0.6)
       })
     } else if (s.id === 'soft') {
-      const m = teddy(), end = this.hover(s.to).lerp(to, 0.18)
-      this.prop(m, 0, 1750, (k) => {
-        this.face(m)
-        const land = part(k, 0.05, 0.27), squash = Math.sin(part(k, 0.27, 0.5) * PI) * 0.3
-        m.position.copy(end).setY(end.y + (1 - land * land) * 2.2 - (s.n ? 0 : part(k, 0.55, 1) * 0.1))
-        m.scale.set(1 + squash, 1 - squash, 1 + squash).multiplyScalar(1.15 * pop(k, 0.06, 0.88))
-        m.rotateZ(Math.sin(k * 30) * 0.06)
+      // 곰인형이 뛰어들어 배로 받아 내고 → 솜이 터지고 → 총알이 솜에 싸여 힘없이 튕겨 나온다.
+      const m = teddy(), d = temple(h.out(s.to)), stand = to.clone().addScaledVector(d, 0.66).setY(0.62), belly = stand.clone().addScaledVector(d, 0.22), a = this.hover(s.to), gone = !s.n
+      this.prop(m, 0, 2450, (k) => {
+        const land = part(k, 0, 0.13), dent = part(k, 0.235, 0.33), back = part(k, 0.33, 0.6), joy = gone ? part(k, 0.66, 0.9) : 0
+        // 푹 들어갔다가 출렁이며 돌아온다.
+        const push = back ? Math.cos(back * PI * 5) * (1 - back) ** 2 : smooth(dent)
+        m.position.copy(stand).addScaledVector(d, -push * 0.16)
+        m.position.y += (1 - land * land) * 2 + Math.abs(Math.sin(joy * PI * 2)) * 0.25
+        m.lookAt(a.x, m.position.y, a.z)
+        m.rotateZ(Math.sin(joy * PI * 4) * 0.2)
+        const plop = Math.sin(part(k, 0.12, 0.22) * PI) * 0.25
+        m.scale.set(1 + push * 0.4 + plop, 1 + push * 0.12 - plop, Math.max(0.3, 1 - push * 0.62 + plop)).multiplyScalar(1.35 * pop(k, 0.05, 0.92))
       })
-      sound(470, () => {
-        sfx.fx('soft')
-        for (const c of ['#ffffff', '#ffc9dd']) h.burst(end, c, 9, 1.5, 0.12, 0.8, 0.6, 0.4)
+      sound(320, () => sfx.fx('soft'))
+      sound(800, () => {
+        sfx.boing()
+        for (const [c, n] of [['#ffffff', 16], ['#ffe6ef', 9], ['#fff3d8', 7]] as const) h.burst(belly, c, n, 2, 0.13, 1.5, 0.5, 0.7)
         if (!ball) return
-        ball.size *= 0.6
-        if (s.n < 2) ball.fire.visible = false
+        ball.fire.visible = ball.fire.visible && s.n > 1
+        // 총알에 솜이 엉겨 붙는다.
+        const fluff = new Kit()
+        for (let i = 0; i < 7; i++) fluff.ball('#ffffff', [Math.sin(i * 2.4) * 0.09, Math.cos(i * 2.4) * 0.09, 0.2 - i * 0.05], 0.075)
+        ball.m.add(fluff.group)
       })
-      // 피해가 0이면 총알이 힘없이 떨어진다.
-      if (!s.n) sound(1000, () => { if (ball) { ball.goal.y -= 2.2; ball.size = 0 } })
+      if (ball) {
+        ball.held = true
+        const size = ball.size, end = a.clone().addScaledVector(d, 0.35).setY(0.32)
+        this.prop(new THREE.Group(), 0, 2350, (k) => {
+          const go = part(k, 0.2, 0.33), out = part(k, 0.36, gone ? 0.68 : 0.56)
+          ball.size = size * (out ? 1 - out * (gone ? 0.35 : 0.3) : 1)
+          ball.m.position.copy(out ? this.along(belly, gone ? end : a, out, gone ? 0.75 : 0.2) : a.clone().lerp(belly, go ** 3))
+          if (gone && out === 1) { ball.m.position.y += Math.abs(Math.sin(part(k, 0.68, 0.86) * PI * 2)) * 0.12 * (1 - part(k, 0.68, 0.86)); if (k > 0.9) ball.size = 0 }
+        }, () => { if (gone) this.dropBullet(); else ball.held = false })
+      }
+      if (gone) sound(1600, () => sfx.clink())
     } else if (s.id === 'shield') {
-      const wall = near(s.to, 1.02, 0.12), back = wall.clone().addScaledVector(h.out(s.to), -1.2).setY(-0.6)
+      // 몸을 감싼 보호막의 총 쪽 겉면에서 막힌다.
+      const d = temple(h.out(s.to)), wall = to.clone().addScaledVector(d, 0.98).setY(0.66), back = wall.clone().addScaledVector(d, 0.7).setY(-0.6)
       if (ball) {
         ball.held = true
         const a = ball.m.position.clone()
@@ -232,7 +287,7 @@ export class Acts {
           if (off) { ball.look.copy(ball.m.position).add(new THREE.Vector3(Math.sin(off * 14), Math.cos(off * 14), 0.2)); ball.size = 1.2 * (1 - off * off) }
         }, () => this.dropBullet())
       }
-      sound(450, () => { sfx.fx('shield'); this.boom(wall, '#bfeaff', 1.1); this.wave(() => near(s.to, 0.6, 0.1), '#7fd0ff', 0.5, 1.7, 0, 500) })
+      sound(450, () => { sfx.fx('shield'); this.boom(wall, '#bfeaff', 1.1); this.wave(() => wall, '#7fd0ff', 0.5, 1.7, 0, 500) })
     } else if (s.id === 'hit') {
       if (ball) {
         ball.held = true
@@ -241,15 +296,30 @@ export class Acts {
       }
       sound(200, () => { sfx.fx('hit'); h.hurt(s.to); h.kick(0); this.boom(near(s.to, 0.75, 0.1), '#ffd23a', 1.6 + s.n * 0.35); this.boom(near(s.to, 0.8, 0.1), '#ff3b4e', 1 + s.n * 0.2, 60) })
     } else if (s.id === 'shard') {
-      const a = near(s.from, 0.4, 0.3), b = near(s.to, 0.45, 0.1), m = shardOf()
-      this.boom(a, '#ffb03a', 1.9, 120)
-      this.prop(m, 200, 700, (k) => { m.position.copy(this.along(a, b, k, 1.5)); m.scale.setScalar(2.1); m.rotation.set(k * 15, k * 9, 0); h.burst(m.position, '#ffd98a', 1, 0.3, 0.06, 0.4) })
-      for (let i = 0; i < 6; i++) {
-        const p = shardOf(), dir = new THREE.Vector3(Math.sin(i * 1.05), 0, Math.cos(i * 1.05)).multiplyScalar(1.7), end = a.clone().add(dir).setY(-0.9)
-        this.prop(p, 200, 800, (k) => { p.position.copy(this.along(a, end, k, 1.2)); p.scale.setScalar(1.1 * (1 - k * k) + 0.001); p.rotation.set(k * 12 + i, k * 8, i) })
-      }
-      sound(200, () => sfx.fx('shard'))
-      sound(900, () => { h.hurt(s.to); this.boom(b, '#ff7a2a', 1.8) })
+      // 총알이 터져 조각이 사방으로 튀고, 큰 조각 하나가 느리게 돌다가 갑자기 꽂힌다.
+      const a = near(s.from, 0.7, 0.3), b = near(s.to, 0.45, 0.1), m = shardOf(), aim = b.clone().sub(a).normalize()
+      this.boom(a, '#ffffff', 1.2, 180)
+      this.boom(a, '#ff7a2a', 1.7, 240)
+      this.boom(a, '#ffd23a', 1.1, 300)
+      sound(220, () => {
+        sfx.fx('shard'); h.shake(1)
+        h.burst(a, '#ffd98a', 22, 4.5, 0.06, 0.7)
+        h.burst(a, '#8d8580', 10, 1.2, 0.15, 1.1, 1.2, -0.4)
+        this.wave(() => a, '#ffb03a', 0.2, 2.4, 0, 450)
+      })
+      this.scatter(shardOf, a, 16, 2.9, 0.12, 0.95, 220)
+      this.prop(m, 220, 1280, (k) => {
+        const slow = part(k, 0.2, 0.8), last = part(k, 0.8, 1), go = part(k, 0, 0.2) * 0.35 + slow * 0.15 + last * last * 0.5
+        m.position.copy(this.along(a, b, go, 1))
+        // 느린 동안에는 천천히 돌고, 끝에는 뾰족한 쪽이 상대를 향한다.
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), aim)
+        m.rotateX((1 - part(k, 0.55, 0.8)) * (k * 9 + 1.5))
+        m.rotateY(k * 9)
+        m.scale.setScalar(2.2 + Math.sin(slow * PI) * 1)
+        h.burst(m.position, last ? '#ff5a3c' : '#ffd98a', 1, 0.3, 0.06, 0.4)
+      })
+      sound(1230, () => sfx.pop())
+      sound(1500, () => { h.hurt(s.to); h.shake(0.8); sfx.fx('hit'); this.boom(b, '#ff7a2a', 2.1); this.boom(b, '#ffd23a', 1.3, 60); this.scatter(shardOf, b, 5, 1.1, 0.12, 0.7, 0) })
     } else if (s.id === 'buddy') {
       const m = ghost(), a = near(s.from, 0.5, 0.9), b = near(s.to, 0.85, 0.5)
       this.prop(m, 0, 2200, (k) => {

@@ -3,7 +3,7 @@ import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount
 import { MAX_PLAYERS, net, send, type Msg } from './net.ts'
 import { THEMES } from './themes.ts'
 
-export type Phase = 'lobby' | 'spin' | 'choose' | 'aim' | 'result' | 'fx' | 'more' | 'pass' | 'over'
+export type Phase = 'lobby' | 'spin' | 'choose' | 'aim' | 'pull' | 'result' | 'fx' | 'more' | 'pass' | 'over'
 export interface Seat { id: number; name: string; char: number; bot: boolean }
 /** 화면에 필요한 전부. 어느 칸이 실탄인지는 넣지 않는다. */
 export interface View {
@@ -19,10 +19,10 @@ export interface View {
   /** phase가 fx일 때 shot.steps에서 지금 보여주는 장면 */
   step: number
 }
-const TIME = { spin: 3600, choose: 15000, aim: 6000, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
+const TIME = { spin: 3600, choose: 15000, aim: 7000, pull: 750, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
 /** 총에 맞은 뒤 카드마다 보여주는 시간. hit은 깨지는 하트 수만큼 늘어난다. */
-const STEP: Partial<Record<StepId, number>> = { reflect: 2100, power: 1900, soft: 2000, shield: 1900, hit: 1900, shard: 2300, buddy: 2600, vampire: 2300, swap: 3400, magnet: 2100 }
-const BOT = { choose: 1500, aim: 1100, more: 1100 }
+const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, magnet: 2100 }
+const BOT = { choose: 1500, aim: 2300, more: 1100 }
 export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏']
 const EMOTE_GAP = 700
 
@@ -98,8 +98,10 @@ function load(i: number) {
 }
 function aim() {
   // 고른 카드를 크게 보여주는 동안은 시간을 더 준다.
-  go('aim', (g!.players[g!.cur].bot ? BOT.aim : TIME.aim) + (played ? TIME.show : 0), shoot)
+  go('aim', (g!.players[g!.cur].bot ? BOT.aim : TIME.aim) + (played ? TIME.show : 0), pull)
 }
+/** 방아쇠를 당기는 순간. 모든 소리가 멎고, 잠깐 뒤에 결과가 나온다. */
+function pull() { go('pull', TIME.pull, shoot) }
 function shoot() {
   shot = fire(g!, Math.random)
   botReact(shot.hit)
@@ -184,7 +186,7 @@ export function act(id: number, m: Msg) {
     push()
   } else if (m.t === 'skip' && phase === 'spin') choose()
   else if (m.t === 'card' && phase === 'choose' && mine) load(Number(m.i))
-  else if (m.t === 'fire' && phase === 'aim' && mine) shoot()
+  else if (m.t === 'fire' && phase === 'aim' && mine) pull()
   else if (m.t === 'more' && phase === 'more' && mine) m.y ? dare() : nextSpin()
   else if (m.t === 'again' && phase === 'over' && host) {
     g = null

@@ -83,10 +83,12 @@ export function grim(color: string, grain: Grain, wobble: boolean, side: THREE.S
 
 let weave: THREE.Texture | null = null
 const METAL = new Set(['#ffd23a', '#e8b23a', '#e8eef5', '#b8c4d6'])
+/** 부릅뜬 눈알 색. 젖은 것처럼 매끈하게 그린다. */
+export const EYE = '#fbfbff'
 /** 캐릭터 재질. 손으로 빚은 피규어처럼 부드럽고, 까만 눈은 반짝이고, 금빛은 쇠처럼 비친다. */
 export function clay(color: string) {
   if (METAL.has(color)) return new THREE.MeshStandardMaterial({ color, metalness: 0.75, roughness: 0.3, fog: false })
-  if (color === '#14101c') return new THREE.MeshStandardMaterial({ color, roughness: 0.16, fog: false })
+  if (color === '#14101c' || color === EYE) return new THREE.MeshStandardMaterial({ color, roughness: 0.16, fog: false })
   weave ??= texture((x, y) => { const c = 0.5 + (fine(x / SIZE, y / SIZE) - 0.5) * 0.5 + (mid(x / SIZE, y / SIZE) - 0.5) * 0.5; return [c, c, c] }, false)
   return new THREE.MeshPhysicalMaterial({ color, roughness: 0.58, bumpMap: weave, bumpScale: 0.7, sheen: 0.35, sheenRoughness: 0.5, sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.5), fog: false })
 }

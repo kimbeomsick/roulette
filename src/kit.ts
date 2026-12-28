@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { clay, grim, type Grain } from './surface.ts'
+import { EYE, clay, grim, type Grain } from './surface.ts'
 
 const INK = '#14101c'
 const mats = new Map<string, THREE.Material>()
@@ -106,8 +106,10 @@ export class Kit {
     for (const x of [-1, 1]) this.ball(color, [x * 0.6, 0.86, 0.62], 0.15)
   }
   head(color = '#f3c39b') { this.ball(color, [0, 1.42, 0], 0.5) }
+  private face: { x: number; y: number; z: number; r: number } | null = null
   /** 평소엔 동그란 눈, 방아쇠를 당길 때는 > <, 탈락하면 X. 안경처럼 눈을 가리는 게 있으면 mark에 그 위에 그릴 색을 준다. */
   eyes(x: number, y: number, z: number, r = 0.075, color = INK, mark = '') {
+    this.face = { x, y, z: mark ? z + 0.08 : z, r }
     const open = new THREE.Group(), out = new THREE.Group(), wince = new THREE.Group(), home = this.group
     open.name = 'open'
     out.name = 'out'
@@ -132,7 +134,39 @@ export class Kit {
     home.add(open, out, wince)
   }
   mouth(y: number, z: number, w = 0.13, up = true) {
-    this.plain(() => this.ring(INK, [0, y, z], w, 0.025, [0, 0, up ? Math.PI : 0], Math.PI))
+    this.plain(() => { this.ring(INK, [0, y, z], w, 0.025, [0, 0, up ? Math.PI : 0], Math.PI).name = 'smile' })
+  }
+  /** 겁에 질린 얼굴. 눈을 부릅뜨고 비명을 지른다. 얼굴을 다 만든 뒤에 불러야 입을 붙일 자리를 찾는다. */
+  terror() {
+    if (!this.face) return
+    const { x, y, z, r } = this.face, home = this.group, all = new THREE.Group(), pupils = new THREE.Group(), jaw = new THREE.Group()
+    const R = Math.min(x * 0.94, Math.max(0.155, r * 1.9)), my = y - R - 0.15
+    // 앞에서 똑바로 봤을 때 입이 놓일 표면
+    home.updateMatrixWorld(true)
+    const hit = new THREE.Raycaster(new THREE.Vector3(0, my, 5), new THREE.Vector3(0, 0, -1)).intersectObject(home, true)[0]
+    this.group = all
+    for (const s of [-1, 1]) {
+      this.ball('#4a2f4f', [s * x, y - R * 0.16, z - 0.035], [R * 1.12, R * 1.22, R * 0.5]) // 퀭한 눈가
+      this.ball(EYE, [s * x, y, z], [R, R * 1.15, R * 0.62])
+      for (const [a, b] of [[0.62, 0.35], [0.68, -0.3], [0.5, -0.62]]) this.box('#e0404a', [s * (x + R * a), y + R * b, z + R * 0.42], [R * 0.4, 0.012, 0.02], [0, s * 0.7, s * b * 0.9]) // 핏발
+      this.box(INK, [s * x, y + R + 0.03, z + 0.06], [R * 1.5, 0.055, 0.055], [0, 0, s * -0.42])
+      this.group = pupils
+      this.ball(INK, [s * x, y, z + R * 0.6], [0.036, 0.042, 0.02])
+      this.group = all
+    }
+    this.group = jaw
+    this.ball(INK, [0, 0, 0], [0.155, 0.2, 0.07])
+    this.ball('#8a1226', [0, -0.03, 0.025], [0.115, 0.145, 0.06])
+    this.ball('#ff7f8e', [0, -0.11, 0.05], [0.075, 0.045, 0.045])
+    this.box('#ffffff', [0, 0.115, 0.06], [0.17, 0.045, 0.03])
+    this.group = home
+    all.name = 'terror'
+    pupils.name = 'pupils'
+    jaw.name = 'jaw'
+    jaw.position.set(0, my, Math.max(z - 0.12, hit?.point.z ?? z))
+    all.visible = false
+    all.add(pupils, jaw)
+    home.add(all)
   }
   dash(p: V3, w: number, rot = 0, color = INK) {
     this.plain(() => this.box(color, p, [w, 0.055, 0.055], [0, 0, rot]))

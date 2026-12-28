@@ -22,7 +22,7 @@ input{background:var(--ink);color:var(--paper);border:3px solid var(--rim);borde
 #tools .mute{opacity:.4}
 #look{position:fixed;right:12px;top:52px;z-index:5;display:flex;gap:14px;padding:12px;border:3px solid var(--ink);border-radius:16px;background:color-mix(in srgb,var(--ink) 94%,transparent)}
 #look div{display:grid;gap:6px;align-content:start}#look b{font-size:14px;color:var(--hot)}#look button{padding:5px 14px;font-size:14px;box-shadow:none}#look button[aria-pressed=true]{background:var(--hot)}
-#dark{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .7s;background:radial-gradient(ellipse at 45% 45%,transparent 28%,rgba(40,0,8,.6) 68%,rgba(8,0,4,.95));animation:thump var(--beat,1s) infinite}@keyframes thump{0%{transform:scale(1.06)}14%{transform:scale(1)}26%{transform:scale(1.04)}38%{transform:scale(1)}100%{transform:scale(1.06)}}
+#dark{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .7s;background:radial-gradient(ellipse at 45% 45%,transparent 28%,rgba(40,0,8,.6) 68%,rgba(8,0,4,.95));transform:scale(1.06)}.hush{font-size:40px;font-weight:900}
 #dark{inset:-4%}
 #emotes nav{position:fixed;z-index:3;right:12px;top:50%;display:grid;gap:6px}#emotes nav button{width:42px;height:42px;padding:0;font-size:21px;line-height:1;border-radius:50%;background:color-mix(in srgb,var(--ink) 80%,transparent);border-width:2px;box-shadow:none}#emotes nav button:hover{transform:scale(1.15)}
 body:is([data-phase=home],[data-phase=lobby]) #emotes{display:none}

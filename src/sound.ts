@@ -19,22 +19,44 @@ function tone(freq: number, dur: number, type: OscillatorType, vol: number, to =
   o.start(t)
   o.stop(t + dur)
 }
+/** 치익 하는 소리. hz를 주면 그 높이 근처만 남긴다. */
+function noise(dur: number, vol: number, hz: number, at = 0) {
+  if (!ctx || !sound.on) return
+  const len = Math.ceil(ctx.sampleRate * dur), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0)
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 4
+  const s = ctx.createBufferSource(), g = ctx.createGain(), f = ctx.createBiquadFilter()
+  s.buffer = buf
+  g.gain.value = vol
+  f.type = hz ? 'bandpass' : 'allpass'
+  if (hz) f.frequency.value = hz
+  s.connect(f).connect(g).connect(ctx.destination)
+  s.start(ctx.currentTime + at)
+}
 export const sfx = {
   tick: () => tone(1100, 0.03, 'square', 0.04),
   card: () => tone(420, 0.12, 'triangle', 0.2, 760),
   click: () => { tone(1800, 0.04, 'square', 0.12); tone(700, 0.05, 'square', 0.12, 500, 0.07) },
   crack: () => { tone(900, 0.06, 'square', 0.14, 300); tone(260, 0.16, 'triangle', 0.25, 90, 0.04) },
-  beat: (hard: number) => { tone(62, 0.13, 'sine', 0.35 + hard * 0.4, 42); tone(54, 0.15, 'sine', 0.25 + hard * 0.3, 36, 0.16) },
+  /** 쿵, 쿵. swell(0~1)이 커질수록 크게 들린다. 작은 스피커에서도 들리게 조금 높은 소리를 겹친다. */
+  beat: (hard: number, swell: number) => {
+    const v = (0.6 + swell * 0.4) * (0.75 + hard * 0.25)
+    tone(66, 0.17, 'sine', 0.62 * v, 40); tone(125, 0.1, 'triangle', 0.32 * v, 62)
+    tone(56, 0.2, 'sine', 0.5 * v, 34, 0.18); tone(105, 0.1, 'triangle', 0.22 * v, 52, 0.18)
+  },
+  boing: () => { tone(150, 0.16, 'sine', 0.35, 420); tone(420, 0.3, 'sine', 0.25, 170, 0.14) },
+  /** 튕길 때마다 음이 올라간다. */
+  ping: (n: number) => { tone(1700 + n * 500, 0.55, 'sine', 0.2, 1500 + n * 500); tone(3300 + n * 700, 0.25, 'triangle', 0.1, 2900); noise(0.05, 0.2, 5000) },
+  clink: () => tone(2400 + Math.random() * 1600, 0.07, 'triangle', 0.07, 1800),
   swap: () => { tone(300, 0.5, 'triangle', 0.18, 900, 0.5); tone(900, 0.5, 'triangle', 0.14, 300, 0.5) },
   /** 카드마다 다른 소리 */
   fx: (id: string) => {
     const list: Record<string, () => void> = {
       power: () => { tone(160, 0.35, 'sawtooth', 0.16, 620); tone(90, 0.3, 'square', 0.12, 50, 0.1) },
-      soft: () => tone(260, 0.3, 'sine', 0.3, 110),
+      soft: () => { tone(260, 0.3, 'sine', 0.3, 110); noise(0.25, 0.18, 500) },
       reflect: () => { tone(1500, 0.4, 'triangle', 0.2, 2300); tone(2600, 0.3, 'sine', 0.1, 2000, 0.05) },
       shield: () => { tone(700, 0.35, 'triangle', 0.22, 1250); tone(1400, 0.25, 'sine', 0.12, 900, 0.06) },
       hit: () => { tone(190, 0.22, 'square', 0.28, 50); tone(80, 0.3, 'sine', 0.45, 35) },
-      shard: () => [1900, 1500, 2300].forEach((f, i) => tone(f, 0.1, 'square', 0.08, f * 0.6, i * 0.05)),
+      shard: () => { noise(0.45, 0.45, 1400); tone(130, 0.4, 'sine', 0.45, 38); [1900, 1500, 2300].forEach((f, i) => tone(f, 0.1, 'square', 0.08, f * 0.6, i * 0.05)) },
       buddy: () => tone(330, 1, 'sine', 0.22, 720),
       vampire: () => [0, 0.09, 0.18, 0.27].forEach((t) => tone(1500, 0.05, 'triangle', 0.14, 900, t)),
       magnet: () => [0, 0.14, 0.28].forEach((t) => tone(120, 0.12, 'sawtooth', 0.12, 260, t)),
@@ -49,17 +71,8 @@ export const sfx = {
   },
   pop: () => tone(520, 0.08, 'sine', 0.14, 980),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.2, f, i * 0.13)),
-  bang: () => {
-    if (!ctx || !sound.on) return
-    const len = ctx.sampleRate * 0.5, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0)
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 4
-    const s = ctx.createBufferSource(), g = ctx.createGain()
-    s.buffer = buf
-    g.gain.value = 0.4
-    s.connect(g).connect(ctx.destination)
-    s.start()
-    tone(160, 0.35, 'sine', 0.5, 40)
-  },
+  /** 총성 뒤에는 귀가 먹먹하게 울린다. */
+  bang: () => { noise(0.5, 0.4, 0); tone(160, 0.35, 'sine', 0.5, 40); tone(3500, 2, 'sine', 0.035, 3400, 0.25) },
 }
 
 // ---------- 배경 음악 ----------
@@ -71,9 +84,14 @@ const SONGS = [
   { step: 0.34, root: 103.8, wave: 'triangle' as const, bass: seq('0 . 7 . 7 . 0 . 7 . 7 . 5 . 12 . 12 . 7 . 11 . 11 .'), lead: seq('12 . . . 15 14 12 . . . 11 . 17 . . . 20 19 19 . 23 . 26 .') },
 ]
 export const music = { on: localStorage.getItem('roulette-music') !== '0' }
-let bus: GainNode | null = null, song = 0, step = 0, nextAt = 0, quiet = false
-const level = () => (!music.on || document.hidden ? 0 : quiet ? 0.25 : 1)
-const settle = () => { if (ctx && bus) bus.gain.setTargetAtTime(level(), ctx.currentTime, 0.25) }
+let bus: GainNode | null = null, muffle: BiquadFilterNode | null = null, song = 0, step = 0, nextAt = 0, quiet = false
+const level = () => (!music.on || document.hidden ? 0 : quiet ? 0.07 : 1)
+/** 조용해질 때는 물속에 잠기듯 먹먹해지면서 멀어진다. */
+const settle = () => {
+  if (!ctx || !bus || !muffle) return
+  bus.gain.setTargetAtTime(level(), ctx.currentTime, quiet ? 0.4 : 0.35)
+  muffle.frequency.setTargetAtTime(quiet ? 320 : 16000, ctx.currentTime, quiet ? 0.35 : 0.6)
+}
 export function toggleMusic() {
   music.on = !music.on
   localStorage.setItem('roulette-music', music.on ? '1' : '0')
@@ -88,7 +106,7 @@ export function setMusic(theme: number, hush: boolean) {
 document.addEventListener('visibilitychange', settle)
 setInterval(() => {
   if (!ctx || ctx.state !== 'running') return
-  if (!bus) { bus = ctx.createGain(); bus.gain.value = 0; bus.connect(ctx.destination); settle() }
+  if (!bus) { bus = ctx.createGain(); bus.gain.value = 0; muffle = ctx.createBiquadFilter(); muffle.frequency.value = 16000; bus.connect(muffle).connect(ctx.destination); settle() }
   if (!music.on || document.hidden) return
   if (nextAt < ctx.currentTime) nextAt = ctx.currentTime + 0.05
   while (nextAt < ctx.currentTime + 0.4) {
