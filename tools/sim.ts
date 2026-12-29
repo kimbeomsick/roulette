@@ -64,8 +64,8 @@ g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fi
 g.players[1].hp = g.players[2].hp = 0; spin(g, rng); assert.equal(g.hand.length, 4); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, true] }); assert(!canRetry(g, fire(g, rng)))
 
-// 인원수의 2배를 넘기면 빨라지고, 4배를 넘기면 더 빨라진다
-g = newGame(seat(4), rng); for (const [turn, speed] of [[8, 1], [9, 1.5], [16, 1.5], [17, 2]]) { g.turn = turn; assert.equal(speedOf(g), speed) }
+// 5번째 차례부터 빨라지고, 10번째 차례부터 더 빨라진다
+g = newGame(seat(4), rng); for (const [turn, speed] of [[4, 1], [5, 1.5], [9, 1.5], [10, 2]]) { g.turn = turn; assert.equal(speedOf(g), speed) }
 /** n명이 t차례를 하는 데 걸리는 시간 */
 const mins = (n: number, t: number) => { const g = newGame(seat(n), rng); let s = 0; for (g.turn = 1; g.turn <= t; g.turn++) s += SEC / speedOf(g); return `${(s / 60).toFixed(1)}분` }
 

@@ -8,8 +8,8 @@ export const CROWD = 5
 export const SUDDEN_TURN = 30
 /** 한 사람이 돌림판에 연달아 걸릴 수 있는 횟수 */
 export const MAX_STREAK = 2
-/** [n, 배속]. 인원수 × n 차례를 넘기면 이 배속으로 빨라진다. */
-export const FAST = [[4, 2], [2, 1.5]]
+/** [n, 배속]. 인원수와 상관없이 n번째 차례부터 이 배속으로 빨라진다. */
+export const FAST = [[10, 2], [5, 1.5]]
 /** 방장이 고르는 실탄 수. 0은 사람 수에 맞춰 1~2발로 자동 */
 export const RATES = [0, 1, 2, 3, 4, 5]
 
@@ -114,7 +114,7 @@ export function newGame(seats: Pick<Player, 'id' | 'name' | 'char' | 'bot'>[], r
   }
 }
 export const alive = (g: Game) => g.players.filter((p) => p.hp > 0)
-export const speedOf = (g: Game) => FAST.find(([n]) => g.turn > g.players.length * n)?.[1] ?? 1
+export const speedOf = (g: Game) => FAST.find(([n]) => g.turn >= n)?.[1] ?? 1
 export const liveCount = (g: Game) => g.chambers.filter(Boolean).length
 
 /** 반사탄이 튕겨 갈 사람. 한 사람이 거푸 쏴도 그 앞에 쏜 다른 사람을 찾는다. */
