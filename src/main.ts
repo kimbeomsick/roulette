@@ -312,9 +312,8 @@ function panel(v: View) {
       <div class="row"><button class="main fire" data-do="more" data-n="1">한 번 더 <small>터질 확률 ${risk}%</small></button><button class="main" data-do="more" data-n="0">넘기기</button></div>${bar}`
   }
   if (v.phase === 'result' && v.shot!.steps.length > 1) return '<p>총에 걸린 효과가 차례로 터진다</p>'
-  const stuck = v.phase === 'result' && !v.shot!.hit && !v.again && v.left > 0 && v.left === v.live ? '<p>남은 총알이 전부 실탄이라 한 번 더 당길 수 없다</p>' : ''
-  if (v.phase === 'result' && !v.shot!.hit && v.shot!.steps.length) return `<p>살았다… 그런데 보험료를 내야 한다</p>${stuck}`
-  if (v.phase === 'result') return `<div class="lines">${(v.shot!.lines.length ? v.shot!.lines : ['살았다']).map((l) => `<p>${esc(l)}</p>`).join('')}${stuck}</div>`
+  if (v.phase === 'result' && !v.shot!.hit && v.shot!.steps.length) return '<p>살았다… 그런데 보험료를 내야 한다</p>'
+  if (v.phase === 'result') return `<div class="lines">${(v.shot!.lines.length ? v.shot!.lines : ['살았다']).map((l) => `<p>${esc(l)}</p>`).join('')}</div>`
   const winner = v.players.find((x) => x.hp > 0)
   return `<p class="win">${winner ? `${esc(winner.name)} 승리!` : '모두 탈락, 무승부!'}</p>${podium(v)}<p>${v.turn}차례 만에 끝났다</p><div class="row">${net.role === 'guest' ? '<p>방장이 다음 판을 준비하는 중</p>' : '<button class="main" data-do="again">한 판 더</button>'}<button data-do="quit">나가기</button></div>`
 }
