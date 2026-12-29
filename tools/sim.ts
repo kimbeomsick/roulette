@@ -77,6 +77,22 @@ for (const n of [2, 3, 8]) {
   assert.equal(top, MAX_STREAK)
 }
 
+// 순서대로: 첫 차례만 무작위고, 그 뒤로는 탈락한 사람을 건너뛰며 옆으로 간다. 방향 전환을 쓰면 거꾸로 간다
+{
+  const order = () => Object.assign(newGame(seat(4), rng, 0, 3, 'order'), { cur: 0 })
+  const go = (g: Game) => spin(g, rng).winner
+  let g = order(); assert.deepEqual([go(g), go(g), go(g), go(g)], [1, 2, 3, 0])
+  g = order(); g.players[1].hp = 0; assert.equal(go(g), 2)
+  g = order(); use(g, 'reverse'); assert.equal(g.dir, -1); assert.deepEqual([go(g), go(g)], [3, 2]); use(g, 'reverse'); assert.equal(go(g), 3)
+  g = order(); use(g, 'pass'); assert.equal(go(g), 1)
+  g = order(); g.players[0].hp = 0; assert.equal(go(g), 1)
+  assert.equal(new Set(Array.from({ length: 200 }, () => spin(newGame(seat(4), rng, 0, 3, 'order'), rng).winner)).size, 4)
+  const seen = { wheel: new Set<CardId>(), order: new Set<CardId>() }
+  for (const mode of ['wheel', 'order'] as const) for (let k = 0; k < 2000; k++) { const g = newGame(seat(4), rng, 0, 3, mode); g.players[1].hp = 1; g.players[0].shield = true; spin(g, rng); g.hand.forEach((id) => seen[mode].add(id)) }
+  assert(seen.order.has('reverse') && !seen.order.has('magnet') && !seen.order.has('wanted'))
+  assert(!seen.wheel.has('reverse') && seen.wheel.has('magnet') && seen.wheel.has('wanted'))
+}
+
 /** 한 차례를 끝까지. 한 번 더 당기는 것까지 포함한다. */
 function shoot(g: Game) {
   const s = fire(g, rng)
@@ -84,11 +100,11 @@ function shoot(g: Game) {
   retry(g)
   return fire(g, rng)
 }
-for (const n of [2, 3, 4, 5, 6, 7, 8]) {
+for (const mode of ['wheel', 'order'] as const) for (const n of [2, 3, 4, 5, 6, 7, 8]) {
   const turns: number[] = [], firstOut: number[] = [], wins = Array(n).fill(0)
   let draws = 0
   for (let k = 0; k < 4000; k++) {
-    const g = newGame(seat(n), rng)
+    const g = newGame(seat(n), rng, 0, MAX_HP, mode)
     let out = 0
     while (alive(g).length > 1) {
       const { winner } = spin(g, rng)
@@ -108,7 +124,7 @@ for (const n of [2, 3, 4, 5, 6, 7, 8]) {
   }
   turns.sort((a, b) => a - b)
   const q = (x: number) => { const t = turns[Math.floor(x * turns.length)]; return `${t}차례 ${mins(n, t)}` }
-  console.log(`${n}명 | 짧은 판 ${q(0.1)} | 보통 ${q(0.5)} | 긴 판 ${q(0.9)} | 첫 탈락 평균 ${(firstOut.reduce((a, b) => a + b) / 4000).toFixed(0)}차례 | 승률 ${(Math.min(...wins) / 40).toFixed(0)}~${(Math.max(...wins) / 40).toFixed(0)}% | 무승부 ${(draws / 40).toFixed(1)}%`)
+  console.log(`${mode === 'order' ? '순서대로' : '돌림판'} ${n}명 | 짧은 판 ${q(0.1)} | 보통 ${q(0.5)} | 긴 판 ${q(0.9)} | 첫 탈락 평균 ${(firstOut.reduce((a, b) => a + b) / 4000).toFixed(0)}차례 | 승률 ${(Math.min(...wins) / 40).toFixed(0)}~${(Math.max(...wins) / 40).toFixed(0)}% | 무승부 ${(draws / 40).toFixed(1)}%`)
 }
 assert.equal(newGame(seat(4), rng, 2, 5).players[0].hp, 5)
 // 실탄 비율을 직접 고른 판

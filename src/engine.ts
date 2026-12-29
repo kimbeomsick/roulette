@@ -10,16 +10,19 @@ export const SUDDEN_TURN = 30
 export const MAX_STREAK = 2
 /** [n, 배속]. 인원수와 상관없이 n번째 차례부터 이 배속으로 빨라진다. */
 export const FAST = [[10, 2], [5, 1.5]]
+/** 다음 사람을 정하는 방식. wheel은 돌림판, order는 앉은 순서대로 */
+export type Mode = 'wheel' | 'order'
+export const MODES: { id: Mode; name: string; text: string }[] = [{ id: 'wheel', name: '돌림판', text: '무작위로 걸린다' }, { id: 'order', name: '순서대로', text: '돌아가며 쏜다' }]
 /** 방장이 고르는 실탄 수. 0은 사람 수에 맞춰 1~2발로 자동 */
 export const RATES = [0, 1, 2, 3, 4, 5]
 
-export type CardId = 'power' | 'extra' | 'shard' | 'magnet' | 'soft' | 'shield' | 'reflect' | 'swap' | 'respin' | 'clean' | 'vampire' | 'buddy' | 'wanted' | 'pass' | 'beer' | 'dice' | 'toast' | 'thief' | 'coin' | 'insure' | 'random'
-export interface Card { name: string; icon: string; kind: 'bad' | 'good' | 'odd'; text: string; now?: boolean; stack?: boolean; /** 셋 이상 살아 있을 때만 나온다. */ party?: boolean }
+export type CardId = 'power' | 'extra' | 'shard' | 'magnet' | 'soft' | 'shield' | 'reflect' | 'swap' | 'respin' | 'clean' | 'vampire' | 'buddy' | 'wanted' | 'pass' | 'beer' | 'dice' | 'toast' | 'thief' | 'coin' | 'insure' | 'random' | 'reverse'
+export interface Card { name: string; icon: string; kind: 'bad' | 'good' | 'odd'; text: string; now?: boolean; stack?: boolean; /** 셋 이상 살아 있을 때만 나온다. */ party?: boolean; /** 이 방식에서만 나온다. */ mode?: Mode }
 export const CARDS: Record<CardId, Card> = {
   power: { name: '강장탄', icon: '💥', kind: 'bad', text: '맞으면 피해 +1', stack: true },
   extra: { name: '한 발 더', icon: '🔴', kind: 'bad', text: '지금 바로 실탄을 1발 더 넣는다', now: true },
   shard: { name: '파편탄', icon: '✴️', kind: 'bad', text: '맞으면 다른 한 명도 피해 1 (탈락 가능)' },
-  magnet: { name: '자석탄', icon: '🧲', kind: 'bad', text: '맞은 사람은 3바퀴 동안 돌림판 칸이 3배' },
+  magnet: { name: '자석탄', icon: '🧲', kind: 'bad', text: '맞은 사람은 3바퀴 동안 돌림판 칸이 3배', mode: 'wheel' },
   beer: { name: '맥주', icon: '🍺', kind: 'good', text: '지금 바로 마시고 내 체력 +1', now: true },
   soft: { name: '솜탄', icon: '🧸', kind: 'good', text: '실탄을 맞아도 피해 0 (강장탄·도박탄과 겹치면 −1)' },
   shield: { name: '보호막', icon: '🛡️', kind: 'good', text: '나에게 오는 총알을 1발 막는다', now: true },
@@ -29,7 +32,7 @@ export const CARDS: Record<CardId, Card> = {
   clean: { name: '대청소', icon: '🧹', kind: 'good', text: '지금 총에 걸린 효과를 전부 없앤다', now: true },
   vampire: { name: '흡혈', icon: '🧛', kind: 'good', text: '다음에 남이 총에 맞아 다치면 내 체력 +1', now: true, party: true },
   buddy: { name: '길동무탄', icon: '👻', kind: 'bad', text: '맞으면 체력이 제일 많은 다른 사람도 피해 1 (탈락 가능)', party: true },
-  wanted: { name: '지명수배', icon: '🎯', kind: 'odd', text: '나 말고 체력 1등의 돌림판 칸이 3바퀴 동안 3배', now: true, party: true },
+  wanted: { name: '지명수배', icon: '🎯', kind: 'odd', text: '나 말고 체력 1등의 돌림판 칸이 3바퀴 동안 3배', now: true, party: true, mode: 'wheel' },
   pass: { name: '떠넘기기', icon: '👉', kind: 'good', text: '이번엔 쏘지 않고 다음 사람에게 총을 넘긴다', now: true, party: true },
   dice: { name: '도박탄', icon: '🎲', kind: 'odd', text: '맞으면 피해가 0~3 중 무작위' },
   toast: { name: '건배', icon: '🍻', kind: 'good', text: '지금 바로 살아 있는 모두 체력 +1', now: true },
@@ -37,6 +40,7 @@ export const CARDS: Record<CardId, Card> = {
   coin: { name: '동전 던지기', icon: '🪙', kind: 'odd', text: '앞면이면 안 쏘고 넘긴다. 뒷면이면 실탄 +1', now: true },
   insure: { name: '보험', icon: '📜', kind: 'odd', text: '이번에 터지면 내 피해 0. 안 터지면 내 체력 −1', now: true },
   random: { name: '랜덤카드', icon: '🎰', kind: 'odd', text: '무작위 카드 한 장의 효과가 바로 적용된다', now: true },
+  reverse: { name: '방향 전환', icon: '↩️', kind: 'odd', text: '지금 바로 차례가 도는 방향을 거꾸로 바꾼다', now: true, party: true, mode: 'order' },
 }
 /** 도박탄 주사위의 가장 큰 눈 */
 const DICE_MAX = 3
@@ -54,6 +58,9 @@ export interface Player {
 /** 시상식에 쓰는 기록. out은 탈락한 차례(살아 있으면 0) */
 export interface Stats { lived: number; taken: number; pranks: number; dares: number; out: number }
 export interface Game {
+  mode: Mode
+  /** 순서대로일 때 차례가 도는 방향 */
+  dir: 1 | -1
   players: Player[]
   /** 남은 칸. 앞에서부터 나가고 true가 실탄이다. 손님에게는 보내지 않는다. */
   chambers: boolean[]
@@ -107,8 +114,9 @@ function shuffle<T>(list: T[], rng: Rng) {
 }
 const load = (live: number, rng: Rng) => shuffle(Array.from({ length: CHAMBERS }, (_, i) => i < live), rng)
 
-export function newGame(seats: Pick<Player, 'id' | 'name' | 'char' | 'bot'>[], rng: Rng, rate = 0, hp = MAX_HP): Game {
+export function newGame(seats: Pick<Player, 'id' | 'name' | 'char' | 'bot'>[], rng: Rng, rate = 0, hp = MAX_HP, mode: Mode = 'wheel'): Game {
   return {
+    mode, dir: 1,
     players: seats.map(({ id, name, char, bot }) => ({ id, name, char, bot, hp, shield: false, magnet: 0, bonus: false, vampire: false, stats: { lived: 0, taken: 0, pranks: 0, dares: 0, out: 0 } })),
     chambers: load(rate || (seats.length >= CROWD ? 2 : 1), rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, streak: 0, trail: [], reloaded: false, note: '', turn: 0, again: false, skip: false, insured: false, drawn: null,
   }
@@ -148,17 +156,27 @@ function usable(g: Game, who: number) {
     if (id === 'insure' && p.hp < 2) return false
     if (id === 'thief' && !loot(g, who).length) return false
     if (id === 'clean' && !g.effects.length) return false
+    if (CARDS[id].mode && CARDS[id].mode !== g.mode) return false
     if (CARDS[id].party && alive(g).length < 3) return false
     return CARDS[id].stack || !g.effects.includes(id)
   })
 }
 
-/** 돌림판을 돌려 다음 사람을 정하고 카드를 나눠 준다. */
+/** 순서대로일 때 다음 차례인 자리. 탈락한 사람은 건너뛴다. */
+export function nextSeat(g: Pick<Game, 'cur' | 'dir'> & { players: Pick<Player, 'hp'>[] }) {
+  const n = g.players.length
+  let i = g.cur
+  do i = (i + g.dir + n) % n; while (g.players[i].hp <= 0 && i !== g.cur)
+  return i
+}
+
+/** 다음 사람을 정하고 카드를 나눠 준다. 순서대로라도 첫 차례는 무작위다. */
 export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
   const w = weights(g), rest = resting(g), odds = w.map((x, i) => (i === rest ? 0 : x))
   let r = rng() * odds.reduce((a, b) => a + b, 0)
   let winner = odds.findIndex((x) => (r -= x) < 0)
   if (winner < 0) winner = odds.findLastIndex((x) => x > 0)
+  if (g.mode === 'order' && g.cur >= 0) winner = nextSeat(g)
   g.turn++
   g.again = g.skip = g.insured = false
   g.drawn = null
@@ -228,6 +246,9 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
     const p = g.players[pick(richest(g, g.cur), rng)]
     p.magnet = 3
     g.note = `${p.name} 지명수배! 돌림판 칸이 커진다`
+  } else if (id === 'reverse') {
+    g.dir = g.dir === 1 ? -1 : 1
+    g.note = `방향 전환! 다음은 ${g.players[nextSeat(g)].name}`
   } else if (id === 'pass') {
     g.skip = true
     g.note = `${g.players[g.cur].name}, 쏘지 않고 넘겼다!`

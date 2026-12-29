@@ -1,5 +1,5 @@
 // 방장이 돌리는 진행 담당. 규칙(engine)과 시간을 맞추고, 바뀔 때마다 모두에게 화면 정보(View)를 보낸다.
-import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, speedOf, spin, type CardId, type Game, type Player, type Shot, type StepId } from './engine.ts'
+import { HPS, MAX_HP, MODES, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, speedOf, spin, type CardId, type Game, type Mode, type Player, type Shot, type StepId } from './engine.ts'
 import { later, setSpeed } from './clock.ts'
 import { MAX_PLAYERS, net, send, sendTo, type Msg } from './net.ts'
 import { THEMES } from './themes.ts'
@@ -8,7 +8,7 @@ export type Phase = 'lobby' | 'spin' | 'choose' | 'draw' | 'aim' | 'pull' | 'res
 export interface Seat { id: number; name: string; char: number; bot: boolean }
 /** 화면에 필요한 전부. 어느 칸이 실탄인지는 넣지 않는다. */
 export interface View {
-  seq: number; phase: Phase; theme: number; rate: number; hp: number; code: string; seats: Seat[]
+  seq: number; phase: Phase; theme: number; mode: Mode; dir: Game['dir']; rate: number; hp: number; code: string; seats: Seat[]
   players: Player[]; left: number; live: number; effects: CardId[]
   /** 고르는 중인 본인에게만 카드를 보내고, 남에게는 장수만 알 수 있게 null로 채운다. */
   hand: (CardId | null)[]
@@ -19,6 +19,7 @@ export interface View {
   again: boolean
   reloaded: boolean
   note: string
+  /** 순서대로일 때는 돌림판을 돌리지 않으므로 없다. */
   wheel: { weights: number[]; winner: number; stop: number } | null
   played: CardId | null; shot: Shot | null
   /** 동전이나 랜덤카드에서 나온 것 */
@@ -26,7 +27,7 @@ export interface View {
   /** phase가 fx일 때 shot.steps에서 지금 보여주는 장면 */
   step: number
 }
-const TIME = { spin: 3600, choose: 15000, draw: 2700, aim: 7000, pull: 750, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
+const TIME = { spin: 3600, next: 1600, choose: 15000, draw: 2700, aim: 7000, pull: 750, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
 /** 총에 맞은 뒤 카드마다 보여주는 시간. hit은 깨지는 하트 수만큼 늘어난다. */
 const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, dice: 2700, insure: 2400, magnet: 2100 }
 const BOT = { choose: 1500, aim: 2300, more: 1100 }
@@ -37,6 +38,7 @@ export const TEABAG = EMOTES.indexOf('🍵')
 const EMOTE_GAP = 700
 
 let phase: Phase = 'lobby'
+let mode: Mode = 'wheel'
 let theme = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
 let seats: Seat[] = []
 let g: Game | null = null
@@ -62,7 +64,7 @@ const speed = () => (g && phase !== 'over' ? speedOf(g) : 1)
 const view = (): View => {
   const g = shownGame()
   return {
-  seq, phase, theme, rate, hp, code: net.code, seats, ms, speed: speed(), wheel, played, shot, step,
+  seq, phase, theme, mode, dir: g?.dir ?? 1, rate, hp, code: net.code, seats, ms, speed: speed(), wheel, played, shot, step,
   players: shownPlayers(), left: g?.chambers.length ?? 0, live: g ? liveCount(g) : 0,
   effects: g?.effects ?? [], hand: g?.hand ?? [], cur: g?.cur ?? -1, turn: g?.turn ?? 0, again: g?.again ?? false, reloaded: g?.reloaded ?? false, note: g?.note ?? '',
   draw, insured: g?.insured ?? false,
@@ -103,8 +105,9 @@ function addBot() {
 function nextSpin() {
   if (!g) return
   played = shot = draw = null
-  wheel = { ...spin(g, Math.random), stop: 0.12 + Math.random() * 0.76 }
-  go('spin', TIME.spin, choose)
+  const got = spin(g, Math.random), order = g.mode === 'order'
+  wheel = order ? null : { ...got, stop: 0.12 + Math.random() * 0.76 }
+  go('spin', order ? TIME.next : TIME.spin, choose)
 }
 function choose() {
   if (!g) return
@@ -200,6 +203,7 @@ export function act(id: number, m: Msg) {
       if (other) other.char = me.char
       me.char = n
     } else if (host && m.t === 'theme' && THEMES[Number(m.n)]) theme = Number(m.n)
+    else if (host && m.t === 'mode' && MODES[Number(m.n)]) mode = MODES[Number(m.n)].id
     else if (host && m.t === 'rate' && RATES.includes(Number(m.n))) rate = Number(m.n)
     else if (host && m.t === 'hp' && HPS.includes(Number(m.n))) hp = Number(m.n)
     else if (m.t === 'name') {
@@ -212,7 +216,7 @@ export function act(id: number, m: Msg) {
     else if (host && m.t === 'unbot') { const i = seats.findLastIndex((s) => s.bot); if (i >= 0) seats.splice(i, 1) }
     else if (host && m.t === 'start' && seats.length > 1) {
       net.open = false
-      g = newGame(seats.map((s) => ({ ...s, name: s.name || THEMES[theme].chars[s.char].name })), Math.random, rate, hp)
+      g = newGame(seats.map((s) => ({ ...s, name: s.name || THEMES[theme].chars[s.char].name })), Math.random, rate, hp, mode)
       return nextSpin()
     } else return
     push()

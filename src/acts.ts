@@ -144,6 +144,14 @@ const coin = make((k) => {
   k.pixel('crown', [0, 0, 0.05], 0.058)
   k.pixel('skull', [0, 0, -0.05], 0.06).rotation.y = PI
 })
+/** 서로 꼬리를 무는 화살표 두 개 */
+const turnArrows = make((k) => {
+  for (const s of [0, PI]) {
+    k.ring('#ffd23a', [0, 0, 0], 0.5, 0.075, [0, 0, s], PI * 0.72)
+    const a = s + PI * 0.72
+    k.tube('#ffd23a', [Math.cos(a) * 0.5 - Math.sin(a) * 0.1, Math.sin(a) * 0.5 + Math.cos(a) * 0.1, 0], 0, 0.19, 0.3, [0, 0, a], 12)
+  }
+})
 /** 도장 찍힌 보험 증서 */
 const deed = make((k) => {
   k.box('#fff3d8', [0, 0, 0], [0.62, 0.8, 0.04])
@@ -590,6 +598,18 @@ export class Acts {
         m.scale.setScalar((1.5 + Math.sin(part(k, 0.5, 0.65) * PI) * 0.7) * pop(k, 0.12, 0.9))
       })
       this.at(D + 700, () => { sfx.fx('wanted'); this.boom(b, '#ff3b4e', 2); h.burst(b, '#ffd23a', 12, 2.2, 0.08, 0.7) })
+    } else if (id === 'reverse') {
+      // 한쪽으로 돌던 화살표가 멈칫했다가 뒤집혀서 거꾸로 돈다.
+      const m = turnArrows()
+      this.prop(m, D, 950, (k) => {
+        this.face(m)
+        m.position.copy(gun.position).add(new THREE.Vector3(0, 0.1, 0.5).applyQuaternion(h.cam.quaternion))
+        m.rotateY(smooth(part(k, 0.36, 0.56)) * PI)
+        m.rotateZ((k < 0.45 ? smooth(part(k, 0, 0.45)) : 1 + part(k, 0.45, 1) * 1.4) * PI * 1.4)
+        m.scale.setScalar(0.95 * pop(k, 0.16, 0.88))
+      })
+      this.at(D, () => sfx.fx('reverse'))
+      this.at(D + 430, () => { h.kick(0.5); h.burst(gun.position, '#ffd23a', 14, 2.2, 0.08, 0.7) })
     } else if (id === 'pass') {
       this.at(D, () => { sfx.fx('pass'); h.twirl(4, 1000) })
       for (let n = 0; n < 9; n++) this.at(D + n * 80, () => h.burst(gun.position, '#bff5cf', 3, 0.5, 0.08, 0.6, 0.5, 0))

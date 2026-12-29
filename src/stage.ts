@@ -365,8 +365,10 @@ export class Stage {
     const people = v.phase === 'lobby' ? v.seats.map((s) => ({ ...s, hp: v.hp })) : v.players
     this.seatAll(v.theme, people, Math.max(0, people.findIndex((p) => p.id === me)), v.hp)
     this.setWheel(v.wheel && v.phase !== 'lobby' ? v.wheel.weights : people.map(() => 1))
-    if (v.phase === 'spin') {
-      const { weights: w, winner, stop } = v.wheel!
+    // 순서대로일 때 돌림판은 돌지 않고, 칸마다 그 사람 앞에 놓인다.
+    if (v.mode === 'order' && v.phase !== 'lobby') this.wheel.rotation.y = (-(Math.max(0, people.findIndex((p) => p.id === me)) + 0.5) / people.length) * PI * 2
+    if (v.phase === 'spin' && v.wheel) {
+      const { weights: w, winner, stop } = v.wheel
       const sum = w.reduce((a, b) => a + b, 0)
       const at = (w.slice(0, winner).reduce((a, b) => a + b, 0) + w[winner] * stop) / sum
       this.spin = { from: 0, end: PI - at * PI * 2 + PI * 12, t0: clock(), dur: calm ? 1 : v.ms - 500 }
@@ -743,14 +745,14 @@ export class Stage {
     // 화살표는 칸이 지나갈 때마다 튕기고, 사람을 가까이 비출 때는 가리지 않게 사라진다.
     this.nudge *= Math.exp(-dt * 16)
     this.pin.rotation.x = this.nudge * 0.3
-    const shown = !v || v.phase === 'spin' || v.phase === 'lobby' ? 0.56 : 0
+    const shown = !v || (v.phase === 'spin' && v.wheel) || v.phase === 'lobby' ? 0.56 : 0
     this.pin.scale.setScalar(Math.max(0.001, this.pin.scale.x + (shown - this.pin.scale.x) * (1 - Math.exp(-dt * 10))))
     this.pin.visible = this.pin.scale.x > 0.02
 
     // 화살표가 가리키는 칸이 솟아오른다.
     const full = PI * 2, point = (((PI - this.wheel.rotation.y) % full) + full) % full
-    for (const s of this.slices) {
-      const up = v?.phase === 'spin' && point >= s.from && point < s.from + s.size ? 0.13 : 0
+    for (const [i, s] of this.slices.entries()) {
+      const up = v?.phase === 'spin' && (v.wheel ? point >= s.from && point < s.from + s.size : i === v.cur) ? 0.13 : 0
       s.lift += (up - s.lift) * (1 - Math.exp(-dt * 22))
       s.frame.visible = up > 0
       for (const o of s.parts) o.position.y = o.userData.y + s.lift
@@ -832,6 +834,11 @@ export class Stage {
       this.gun.rotation.set(0, Math.atan2(to.x, to.z), 0, 'YXZ')
       this.gun.rotation.x = -this.kick * 0.12
       this.gun.rotation.z = 0
+    } else if (v?.phase === 'spin' && !v.wheel && this.cast[v.cur]) {
+      // 총이 테이블 위를 빙글 돌며 다음 사람 앞으로 미끄러져 간다.
+      const to = this.cast[v.cur].angle, gone = Math.min(1, (now - this.since) / 900)
+      this.gun.position.lerp(this.aimGun.set(Math.sin(to) * 1.75, 0.5, Math.cos(to) * 1.75), 1 - Math.exp(-dt * 6))
+      this.gun.rotation.set(0, to + PI / 2 + (calm ? 0 : (1 - gone) ** 2 * PI * 4), PI / 2, 'YXZ')
     } else {
       this.gun.position.lerp(this.aimGun.set(0, 0.42, 0), ease)
       this.gun.rotation.set(0, this.wheel.rotation.y, PI / 2, 'YXZ')

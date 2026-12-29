@@ -29,6 +29,7 @@ body:is([data-phase=home],[data-phase=lobby]) #emotes{display:none}
 .emote{position:fixed;left:0;top:0;z-index:4;pointer-events:none}.emote>div{display:flex;align-items:center;gap:6px;animation:emote 2.2s both}.emote i{font-style:normal;font-size:clamp(44px,6vw,72px);line-height:1;filter:drop-shadow(0 4px 0 #14101c88)}.emote b{display:none}
 .emote.off>div{background:color-mix(in srgb,var(--ink) 84%,transparent);border-radius:22px;padding:3px 14px 3px 6px}.emote.off i{font-size:28px;filter:none}.emote.off b{display:block;font-size:14px}
 @keyframes emote{0%{transform:scale(0) rotate(-25deg)}10%{transform:scale(1.35) rotate(8deg)}18%,80%{transform:none;opacity:1}100%{transform:translateY(-34px);opacity:0}}
+.flow{margin-top:5px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.flow i{font-style:normal;font-size:1.35em;line-height:1;color:var(--hot);vertical-align:-1px}.flow b{color:var(--hot)}
 .built{position:absolute;right:12px;bottom:8px;font-size:11px;opacity:.55}
 .home{position:fixed;inset:0 0 0 auto;width:40vw;min-width:380px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;padding:60px 28px;text-align:center;border-left:4px solid var(--rim);background:linear-gradient(160deg,#43242a,#24121c)}
 .home h1{font-size:clamp(44px,5.6vw,92px);line-height:1.12;font-weight:900;-webkit-text-stroke:10px var(--ink);paint-order:stroke fill;letter-spacing:-.03em}.home h1 em{font-style:normal;color:var(--hot)}

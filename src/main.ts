@@ -1,5 +1,5 @@
 import './style.css'
-import { CARDS, CHAMBERS, HPS, RATES, awards, damageOf, type CardId, type StepId } from './engine.ts'
+import { CARDS, CHAMBERS, HPS, MODES, RATES, awards, damageOf, nextSeat, type CardId, type StepId } from './engine.ts'
 import { CARD_OUT, IMPACT, liftDelay } from './acts.ts'
 import { clock, later, setSpeed } from './clock.ts'
 import { MAX_PLAYERS, hostRoom, joinRoom, leaveNet, net, send, type Msg } from './net.ts'
@@ -131,6 +131,7 @@ function lobby(v: View) {
     </div>
     <div class="side">
       ${box('맵', maps, '', 'grow')}
+      ${box('진행 방식', pick('mode', MODES.map((_, i) => i), MODES.findIndex((m) => m.id === v.mode), (n) => `${MODES[n].name}<small>${MODES[n].text}</small>`))}
       ${box('실탄 비율', pick('rate', RATES, v.rate, (n) => (n ? `${n}/${CHAMBERS}<small>${Math.round((n / CHAMBERS) * 100)}%</small>` : '자동<small>1~2발</small>')))}
       ${box('체력', pick('hp', HPS, v.hp, (n) => `<i>♥</i> ${n}`))}
       ${multi || !host ? box('친구 초대', invite) : ''}
@@ -169,7 +170,7 @@ function tension(v: View | null) {
   const now = clock()
   if (v?.phase === 'aim' && now < liftAt) heart = later(() => tension(v), liftAt - now + 1)
   const aim = v?.phase === 'aim' && now >= liftAt, on = aim || v?.phase === 'more', held = v?.phase === 'pull', risk = on || held ? v!.live / v!.left : 0
-  setMusic(v?.theme ?? 0, on || held || v?.phase === 'result' || v?.phase === 'fx')
+  setMusic(v?.theme ?? 0, on || held || v?.phase === 'result' || v?.phase === 'fx', v?.speed ?? 1)
   dark.style.opacity = on || held ? String(Math.min(1, 0.4 + risk * 0.6 + (held ? 0.2 : 0))) : '0'
   // 방아쇠를 당긴 순간에는 심장 소리마저 멎는다.
   if (!aim) return
@@ -193,7 +194,7 @@ const before = (v: View, i: number) => (v.phase === 'result' || v.phase === 'fx'
 /** 지금 주인공인 사람인지 */
 function isNow(v: View, i: number) {
   const s = stepOf(v)
-  return s ? i === s.to || (s.id === 'swap' && i === s.from) : v.phase !== 'spin' && i === v.cur
+  return s ? i === s.to || (s.id === 'swap' && i === s.from) : (v.phase !== 'spin' || v.mode === 'order') && i === v.cur
 }
 /** 체력 하트. 3D 연출에서 체력이 바뀌는 순간에 맞춰 바뀐다. */
 function pips(v: View, i: number, old?: { hp: number }) {
@@ -224,6 +225,7 @@ function ammo(v: View) {
     <div class="rounds">${list.map((k, i) => (shot && i === v.left ? `<span>${bullet('spent')}${bullet(shot, 'eject')}</span>` : bullet(k, fresh && k !== 'spent' ? 'in' : ''))).join('')}</div>
     <p class="count"><b class="live">실탄 ${v.live}</b><b class="blank">뻥탄 ${blank}</b></p>
     <p class="risk"><span>터질 확률</span><i><u style="width:${risk}%"></u></i><b>${risk}%</b></p>
+    ${v.mode === 'order' ? `<p class="flow"><i>${v.dir === 1 ? '↺' : '↻'}</i> 다음 <b>${esc(v.players[nextSeat(v)].name)}</b></p>` : ''}
   </section>`
 }
 /** 캐릭터에게 붙어 있는 효과 [그림, 종류, 설명] */
@@ -284,7 +286,9 @@ const podium = (v: View) => `<div class="awards">${awards(v.players).map((a) => 
 function panel(v: View) {
   const p = v.players[v.cur], mine = p?.id === net.slot, who = `<b>${esc(p?.name ?? '')}</b>`
   const bar = `<div class="bar"><i style="animation-duration:${v.ms}ms"></i></div>`
-  if (v.phase === 'spin') return `<p>${v.speed > (was?.speed ?? 1) ? '판이 길어져서 더 빨라진다! ' : ''}${v.reloaded ? '실탄이 다 떨어져 새로 장전했다. ' : ''}누가 걸릴까…</p><button data-do="skip">돌림판 건너뛰기</button>`
+  const news = `${v.speed > (was?.speed ?? 1) ? '판이 길어져서 더 빨라진다! ' : ''}${v.reloaded ? '실탄이 다 떨어져 새로 장전했다. ' : ''}`
+  if (v.phase === 'spin' && v.mode === 'order') return `<p>${news}${v.turn === 1 ? '첫 차례는' : '다음 차례는'} ${who}</p>`
+  if (v.phase === 'spin') return `<p>${news}누가 걸릴까…</p><button data-do="skip">돌림판 건너뛰기</button>`
   if (v.phase === 'choose')
     return `<p>${mine ? '총에 넣을 카드 한 장을 골라라. 안 터지면 다음 사람에게 넘어간다' : `${who} 카드 고르는 중`}</p>
       <div class="hand ${mine ? '' : 'watch'} ${v.hand.length > 3 ? 'four' : ''}">${v.hand.map((id, i) => (id ? cardHtml(id, i, mine) : CARD_BACK)).join('')}</div><div class="foot">${mine ? '<button data-do="card" data-n="-1">안 넣고 넘어가기</button>' : ''}${bar}</div>`
@@ -328,8 +332,8 @@ function board(v: View) {
 
 const helpHtml = () => `<div class="help" role="dialog" aria-label="게임 방법"><div>
   <h2>게임 방법</h2>
-  <ol><li>돌림판이 다음 사람을 정한다. 한 사람이 연달아 2번까지만 걸린다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 자기에게 방아쇠를 당긴다. 터지면 총에 쌓인 효과를 전부 받는다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>안 터졌으면 한 번 더 당길 수 있다. 또 살면 다음 차례에 카드를 4장 받는다.</li><li>쏠 때마다 탄창이 한 발씩 줄고, 실탄이 다 떨어지면 새로 장전한다.</li><li>체력이 다 떨어지면 탈락한다. 마지막까지 남으면 이기고, 남은 사람이 한꺼번에 탈락하면 무승부다.</li><li>5번째 차례부터 게임이 빨라지고, 10번째 차례부터 더 빨라진다. 고르는 시간도 줄어든다.</li></ol>
-  <ul>${(Object.keys(CARDS) as CardId[]).map((id) => `<li class="${CARDS[id].kind}"><b>${CARDS[id].icon} ${CARDS[id].name}</b> ${CARDS[id].text}</li>`).join('')}</ul>
+  <ol><li>돌림판이 다음 사람을 정한다. 한 사람이 연달아 2번까지만 걸린다. 방장이 순서대로를 고르면 돌림판 없이 옆 사람에게 차례가 넘어간다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 자기에게 방아쇠를 당긴다. 터지면 총에 쌓인 효과를 전부 받는다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>안 터졌으면 한 번 더 당길 수 있다. 또 살면 다음 차례에 카드를 4장 받는다.</li><li>쏠 때마다 탄창이 한 발씩 줄고, 실탄이 다 떨어지면 새로 장전한다.</li><li>체력이 다 떨어지면 탈락한다. 마지막까지 남으면 이기고, 남은 사람이 한꺼번에 탈락하면 무승부다.</li><li>5번째 차례부터 게임이 빨라지고, 10번째 차례부터 더 빨라진다. 고르는 시간도 줄어든다.</li></ol>
+  <ul>${(Object.keys(CARDS) as CardId[]).map((id) => `<li class="${CARDS[id].kind}"><b>${CARDS[id].icon} ${CARDS[id].name}</b> ${CARDS[id].text}${CARDS[id].mode ? ` (${MODES.find((m) => m.id === CARDS[id].mode)!.name} 전용)` : ''}</li>`).join('')}</ul>
   <button class="main" data-do="help">닫기</button></div></div>`
 
 const lookHtml = () => {
@@ -374,7 +378,7 @@ let reel = 0
 function roll(v: View) {
   clearTimeout(reel)
   if (v.phase !== 'draw' || v.played !== 'random') return
-  const ids = (Object.keys(CARDS) as CardId[]).filter((id) => id !== 'random' && id !== 'coin'), got = v.draw as CardId, from = Math.floor(Math.random() * ids.length), last = calm ? 0 : 17
+  const ids = (Object.keys(CARDS) as CardId[]).filter((id) => id !== 'random' && id !== 'coin' && (CARDS[id].mode ?? v.mode) === v.mode), got = v.draw as CardId, from = Math.floor(Math.random() * ids.length), last = calm ? 0 : 17
   let n = 0
   const next = () => {
     const box = $('.reel'), id = n >= last ? got : ids[(from + n * 5) % ids.length]
@@ -432,7 +436,7 @@ document.addEventListener('click', (e) => {
       return
     }
     case 'card': return tell({ t: 'card', i: n })
-    case 'theme': case 'char': case 'rate': case 'hp': return tell({ t: b.dataset.do, n })
+    case 'theme': case 'char': case 'mode': case 'rate': case 'hp': return tell({ t: b.dataset.do, n })
     default: return tell({ t: b.dataset.do! })
   }
 })

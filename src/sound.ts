@@ -71,6 +71,7 @@ export const sfx = {
       respin: () => [0, 1, 2, 3, 4, 5, 6, 7].forEach((i) => tone(900 + i * 60, 0.03, 'square', 0.1, 900, i * 0.1)),
       clean: () => tone(2600, 0.16, 'sawtooth', 0.035, 900),
       wanted: () => { tone(880, 0.1, 'square', 0.12); tone(1320, 0.2, 'square', 0.12, 1320, 0.1) },
+      reverse: () => { tone(420, 0.28, 'triangle', 0.22, 1150); tone(1150, 0.32, 'triangle', 0.22, 380, 0.42) },
       pass: () => tone(400, 0.5, 'triangle', 0.2, 1100),
     }
     ;(list[id] ?? sfx.pop)()
@@ -90,7 +91,7 @@ const SONGS = [
   { step: 0.34, root: 103.8, wave: 'triangle' as const, bass: seq('0 . 7 . 7 . 0 . 7 . 7 . 5 . 12 . 12 . 7 . 11 . 11 .'), lead: seq('12 . . . 15 14 12 . . . 11 . 17 . . . 20 19 19 . 23 . 26 .') },
 ]
 export const music = { on: localStorage.getItem('roulette-music') !== '0' }
-let bus: GainNode | null = null, muffle: BiquadFilterNode | null = null, song = 0, step = 0, nextAt = 0, quiet = false
+let bus: GainNode | null = null, muffle: BiquadFilterNode | null = null, song = 0, step = 0, nextAt = 0, quiet = false, tempo = 1
 const level = () => (!music.on || document.hidden ? 0 : quiet ? 0.07 : 1)
 /** 조용해질 때는 물속에 잠기듯 먹먹해지면서 멀어진다. */
 const settle = () => {
@@ -103,8 +104,9 @@ export function toggleMusic() {
   localStorage.setItem('roulette-music', music.on ? '1' : '0')
   settle()
 }
-/** 컨셉에 맞는 곡을 튼다. 방아쇠 앞에서는(hush) 작아져서 심장 소리가 들린다. */
-export function setMusic(theme: number, hush: boolean) {
+/** 컨셉에 맞는 곡을 튼다. 방아쇠 앞에서는(hush) 작아져서 심장 소리가 들린다. 게임 배속(speed)이 오르면 음 높이는 그대로 두고 그 절반만큼 박자를 당긴다. */
+export function setMusic(theme: number, hush: boolean, speed: number) {
+  tempo = 1 + (speed - 1) / 2
   if (theme !== song) { song = theme; step = 0 }
   quiet = hush
   settle()
@@ -116,11 +118,11 @@ setInterval(() => {
   if (!music.on || document.hidden) return
   if (nextAt < ctx.currentTime) nextAt = ctx.currentTime + 0.05
   while (nextAt < ctx.currentTime + 0.4) {
-    const s = SONGS[song], b = s.bass[step % s.bass.length], l = s.lead[step % s.lead.length], at = nextAt - ctx.currentTime
+    const s = SONGS[song], b = s.bass[step % s.bass.length], l = s.lead[step % s.lead.length], at = nextAt - ctx.currentTime, beat = s.step / tempo
     const hz = (n: number) => s.root * 2 ** (n / 12)
-    if (b !== null) tone(hz(b), s.step * 1.7, 'triangle', 0.09, hz(b), at, bus)
-    if (l !== null) tone(hz(l + 12), s.step * 1.9, s.wave, 0.04, hz(l + 12), at, bus)
+    if (b !== null) tone(hz(b), beat * 1.7, 'triangle', 0.09, hz(b), at, bus)
+    if (l !== null) tone(hz(l + 12), beat * 1.9, s.wave, 0.04, hz(l + 12), at, bus)
     step++
-    nextAt += s.step
+    nextAt += beat
   }
 }, 120)
