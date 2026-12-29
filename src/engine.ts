@@ -173,6 +173,8 @@ export function nextSeat(g: Table, dir = g.dir) {
 }
 /** 쏠 수 있는 옆 사람 [왼쪽, 오른쪽]. 둘만 남으면 한 명이다. */
 export const sides = (g: Table) => [...new Set([nextSeat(g, -1), nextSeat(g, 1)])]
+/** 옆 사람을 쏘면 왼쪽과 오른쪽 중 무작위로 겨눈다. */
+export const anySide = (g: Table, rng: Rng) => pick(sides(g), rng)
 
 /** 다음 사람을 정하고 카드를 나눠 준다. 순서대로라도 첫 차례는 무작위다. */
 export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
@@ -383,10 +385,9 @@ export function botRetry(g: Game, rng: Rng) {
   return rng() < (risk <= 0.25 ? 0.4 : risk <= 0.4 ? 0.12 : 0) * (g.players[g.cur].hp > 1 ? 1 : 0.3)
 }
 
-/** 봇이 겨눌 자리. 내가 맞을 때와 빗나가서 벌을 받을 때 중 덜 아플 것 같은 쪽을 고르고, 옆 사람은 보호막이 없고 체력이 적은 쪽을 쏜다. */
+/** 봇이 겨눌 자리. 내가 맞을 때와 빗나가서 벌을 받을 때 중 덜 아플 것 같은 쪽을 고른다. */
 export function botAim(g: Game, rng: Rng) {
-  const hard = (i: number) => g.players[i].hp + (g.players[i].shield ? 10 : 0)
-  return botDares(g, rng) ? shuffle(sides(g), rng).sort((a, b) => hard(a) - hard(b))[0] : g.cur
+  return botDares(g, rng) ? anySide(g, rng) : g.cur
 }
 function botDares(g: Game, rng: Rng) {
   const [low, high] = damageOf(g.effects), hurt = g.insured ? 0 : (low + high) / 2

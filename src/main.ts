@@ -291,11 +291,10 @@ const podium = (v: View) => `<div class="awards">${awards(v.players).map((a) => 
 }).join('')}</div>`
 /** 자리에 앉지 않고 구경만 하는 중인지 */
 const watching = (v: View) => !(v.phase === 'lobby' ? v.seats : v.players).some((p) => p.id === net.slot)
-/** 누구를 쏠지 고르는 버튼. 옆 사람은 테이블에 앉은 방향대로 왼쪽과 오른쪽에 놓는다. */
+/** 나를 쏠지 옆 사람을 쏠지 고르는 버튼. 옆 사람은 왼쪽과 오른쪽 중 무작위로 정해진다. */
 function aims(v: View) {
-  const [left, right] = sides(v)
-  const side = (i: number, text: string) => `<button class="main" data-do="fire" data-n="${i}"><small>${text}</small>${esc(v.players[i].name)}</button>`
-  return `<div class="aims">${right === undefined ? '' : side(left, '← 왼쪽')}<button class="main fire" data-do="fire" data-n="${v.cur}">나에게 쏘기</button>${right === undefined ? side(left, '옆 사람') : side(right, '오른쪽 →')}</div>`
+  const names = sides(v).map((i) => esc(v.players[i].name))
+  return `<div class="aims"><button class="main fire" data-do="fire">나에게 쏘기</button><button class="main" data-do="fire" data-n="1">옆 사람 쏘기<small>${names.length > 1 ? `${names.join(' / ')} 중 무작위` : names[0]}</small></button></div>`
 }
 function panel(v: View) {
   const p = v.players[v.cur], mine = p?.id === net.slot, who = `<b>${esc(p?.name ?? '')}</b>`
@@ -346,7 +345,7 @@ function board(v: View) {
 
 const helpHtml = () => `<div class="help" role="dialog" aria-label="게임 방법"><div>
   <h2>게임 방법</h2>
-  <ol><li>대기실에서 캐릭터를 고르면 참여하고, 안 고르면 관람한다. 게임 중에 들어와도 관람한다.</li><li>돌림판이 다음 사람을 정한다. 한 사람이 연달아 2번까지만 걸린다. 방장이 순서대로를 고르면 돌림판 없이 옆 사람에게 차례가 넘어간다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 나에게 쏠지, 왼쪽이나 오른쪽 옆 사람에게 쏠지 고른다. 터지면 맞은 사람이 총에 쌓인 효과를 전부 받는다.</li><li>옆 사람을 쐈는데 안 터지면 쏜 사람이 체력 1을 잃고 차례가 넘어간다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>나에게 쏴서 안 터졌으면 한 번 더 당길 수 있다. 두 번째는 옆 사람을 쏴도 된다. 한 차례에 두 번까지다. 두 번 다 나에게 쏴서 살면 다음 차례에 카드를 4장 받는다.</li><li>쏠 때마다 탄창이 한 발씩 줄고, 실탄이 다 떨어지면 새로 장전한다.</li><li>체력이 다 떨어지면 탈락한다. 마지막까지 남으면 이기고, 남은 사람이 한꺼번에 탈락하면 무승부다.</li><li>5번째 차례부터 게임이 빨라지고, 10번째 차례부터 더 빨라진다. 고르는 시간도 줄어든다.</li></ol>
+  <ol><li>대기실에서 캐릭터를 고르면 참여하고, 안 고르면 관람한다. 게임 중에 들어와도 관람한다.</li><li>돌림판이 다음 사람을 정한다. 한 사람이 연달아 2번까지만 걸린다. 방장이 순서대로를 고르면 돌림판 없이 옆 사람에게 차례가 넘어간다.</li><li>걸린 사람은 카드 3장 중 1장을 총에 넣을 수 있다.</li><li>그리고 나에게 쏠지, 옆 사람에게 쏠지 고른다. 옆 사람은 왼쪽과 오른쪽 중 무작위로 정해진다. 터지면 맞은 사람이 총에 쌓인 효과를 전부 받는다.</li><li>옆 사람을 쐈는데 안 터지면 쏜 사람이 체력 1을 잃고 차례가 넘어간다.</li><li>안 터지면 효과가 그대로 다음 사람에게 넘어간다.</li><li>나에게 쏴서 안 터졌으면 한 번 더 당길 수 있다. 두 번째는 옆 사람을 쏴도 된다. 한 차례에 두 번까지다. 두 번 다 나에게 쏴서 살면 다음 차례에 카드를 4장 받는다.</li><li>쏠 때마다 탄창이 한 발씩 줄고, 실탄이 다 떨어지면 새로 장전한다.</li><li>체력이 다 떨어지면 탈락한다. 마지막까지 남으면 이기고, 남은 사람이 한꺼번에 탈락하면 무승부다.</li><li>5번째 차례부터 게임이 빨라지고, 10번째 차례부터 더 빨라진다. 고르는 시간도 줄어든다.</li></ol>
   <ul>${(Object.keys(CARDS) as CardId[]).map((id) => `<li class="${CARDS[id].kind}"><b>${CARDS[id].icon} ${CARDS[id].name}</b> ${CARDS[id].text}${CARDS[id].mode ? ` (${MODES.find((m) => m.id === CARDS[id].mode)!.name} 전용)` : ''}</li>`).join('')}</ul>
   <button class="main" data-do="help">닫기</button></div></div>`
 
@@ -451,7 +450,7 @@ document.addEventListener('click', (e) => {
       return
     }
     case 'card': return tell({ t: 'card', i: n })
-    case 'fire': return tell({ t: 'fire', at: n })
+    case 'fire': return tell({ t: 'fire', other: n === 1 })
     case 'theme': case 'gun': case 'char': case 'mode': case 'rate': case 'hp': return tell({ t: b.dataset.do, n })
     default: return tell({ t: b.dataset.do! })
   }

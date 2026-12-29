@@ -1,5 +1,5 @@
 // 방장이 돌리는 진행 담당. 규칙(engine)과 시간을 맞추고, 바뀔 때마다 모두에게 화면 정보(View)를 보낸다.
-import { HPS, MAX_HP, MODES, RATES, alive, botAim, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, sides, speedOf, spin, type CardId, type Game, type Mode, type Player, type Shot, type StepId } from './engine.ts'
+import { HPS, MAX_HP, MODES, RATES, alive, anySide, botAim, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, speedOf, spin, type CardId, type Game, type Mode, type Player, type Shot, type StepId } from './engine.ts'
 import { later, setSpeed } from './clock.ts'
 import { GUNS } from './gun.ts'
 import { MAX_PLAYERS, net, send, sendTo, type Msg } from './net.ts'
@@ -237,7 +237,7 @@ export function act(id: number, m: Msg) {
     push()
   } else if (m.t === 'skip' && phase === 'spin' && g?.players.some((p) => p.id === id)) choose()
   else if (m.t === 'card' && phase === 'choose' && mine) load(Number(m.i))
-  else if (m.t === 'fire' && phase === 'aim' && mine) pull(sides(g!).find((i) => i === m.at) ?? g!.cur)
+  else if (m.t === 'fire' && phase === 'aim' && mine) pull(m.other ? anySide(g!, Math.random) : g!.cur)
   else if (m.t === 'more' && phase === 'more' && mine) m.y ? dare() : nextSpin()
   else if (m.t === 'again' && phase === 'over' && host) {
     g = null

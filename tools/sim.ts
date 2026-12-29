@@ -1,6 +1,6 @@
 // 봇끼리 수천 판을 돌려 규칙이 깨지지 않는지, 한 판이 얼마나 걸리는지 본다.
 import assert from 'node:assert/strict'
-import { CARDS, RATES, alive, awards, botAim, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, nextSeat, play, retry, sides, speedOf, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
+import { CARDS, RATES, alive, anySide, awards, botAim, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, nextSeat, play, retry, sides, speedOf, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
 const rng = Math.random
 const SEC = Number(process.argv[2] ?? 13) // 사람 기준 한 차례에 걸리는 초
 
@@ -120,6 +120,7 @@ g = rig([]); use(g, 'insure'); fire(g, rng, 1); assert.deepEqual(g.players.map((
 // 옆 사람은 왼쪽과 오른쪽 모두 되고, 탈락한 사람은 건너뛰고, 둘만 남으면 한 명이다. 한 번 더 당길 때도 옆 사람을 쏠 수 있다
 { const t = Object.assign(newGame(seat(5), rng), { cur: 0 }); assert.deepEqual(sides(t), [4, 1]); t.players[4].hp = 0; assert.deepEqual(sides(t), [3, 1]); t.players[1].hp = t.players[2].hp = 0; assert.deepEqual(sides(t), [3]) }
 g = Object.assign(rig([], false), { chambers: [false, true] }); s = fire(g, rng); retry(g); s = fire(g, rng, 2); assert.deepEqual(g.players.map((p) => p.hp), [3, 3, 2]); assert(!canRetry(g, s) && !g.players[0].bonus)
+{ const t = Object.assign(newGame(seat(5), rng), { cur: 0 }), n = [0, 0, 0, 0, 0]; for (let k = 0; k < 2000; k++) n[anySide(t, rng)]++; assert(n[1] > 850 && n[4] > 850 && n[1] + n[4] === 2000) }
 // 투시경은 다음 총알을 맞게 알려 주고, 쏘거나 차례가 바뀌면 지워진다. 뻔할 때는 나오지 않는다
 for (const live of [true, false]) { g = rig([], live); g.chambers[1] = !live; use(g, 'peek'); assert.equal(g.peek, live ? 'live' : 'blank'); assert.equal(botAim(g, rng) !== g.cur, live); assert.equal(fire(g, rng).hit, live); assert.equal(g.peek, null) }
 for (let k = 0; k < 300; k++) { g = Object.assign(rig([]), { chambers: [true, true] }); spin(g, rng); assert(!g.hand.includes('peek')) }
