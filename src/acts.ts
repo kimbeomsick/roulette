@@ -7,7 +7,7 @@ import { sfx } from './sound.ts'
 
 const PI = Math.PI
 /** 장면이 시작되고 체력이 실제로 바뀌는 때(ms). 하트와 글자가 여기에 맞춰 움직인다. */
-export const IMPACT: Partial<Record<StepId, number>> = { hit: 250, shield: 450, shard: 1500, buddy: 1300, vampire: 1500, swap: 1650, beer: 2250, insure: 1100 }
+export const IMPACT: Partial<Record<StepId, number>> = { hit: 250, shield: 450, shard: 1500, buddy: 1300, vampire: 1500, swap: 1650, beer: 2250, insure: 1100, miss: 900 }
 /** 여러 사람이 나와서 넓게 비추는 장면 */
 export const WIDE: StepId[] = ['reflect', 'shard', 'buddy', 'vampire', 'swap']
 /** 크게 보여준 카드가 사라지고 연출이 시작되는 때(ms) */
@@ -151,6 +151,19 @@ const turnArrows = make((k) => {
     const a = s + PI * 0.72
     k.tube('#ffd23a', [Math.cos(a) * 0.5 - Math.sin(a) * 0.1, Math.sin(a) * 0.5 + Math.cos(a) * 0.1, 0], 0, 0.19, 0.3, [0, 0, a], 12)
   }
+})
+/** 돋보기 */
+const lens = make((k) => {
+  k.ring('#ffd23a', [0, 0, 0], 0.34, 0.055)
+  k.tube('#8a4a26', [0.38, -0.38, 0], 0.055, 0.07, 0.42, [0, 0, PI / 4])
+  k.plain(() => { k.box('#ffffff', [-0.1, 0.1, 0], [0.04, 0.2, 0.01], [0, 0, -0.7]) })
+})
+/** 권투 장갑. 주먹이 +z를 향한다. */
+const punch = make((k) => {
+  k.ball('#e0323c', [0, 0, 0.1], [0.3, 0.28, 0.32])
+  k.ball('#e0323c', [-0.24, 0.06, 0.06], [0.11, 0.11, 0.2])
+  k.tube('#ffffff', [0, 0, -0.26], 0.2, 0.22, 0.2, [PI / 2, 0, 0])
+  k.tube('#3a3f55', [0, 0, -0.62], 0.07, 0.07, 0.6, [PI / 2, 0, 0])
 })
 /** 도장 찍힌 보험 증서 */
 const deed = make((k) => {
@@ -397,6 +410,16 @@ export class Acts {
         this.prop(new THREE.Group(), 0, 190, (k) => ball.m.position.copy(a).lerp(b, k * k), () => this.dropBullet())
       }
       sound(200, () => { sfx.fx('hit'); h.hurt(s.to); h.kick(0); this.boom(near(s.to, 0.75, 0.1), '#ffd23a', 1.6 + s.n * 0.35); this.boom(near(s.to, 0.8, 0.1), '#ff3b4e', 1 + s.n * 0.2, 60) })
+    } else if (s.id === 'miss') {
+      // 테이블 쪽에서 권투 장갑이 튀어나와 쏜 사람을 때린다.
+      const m = punch(), a = near(s.to, 1.9, -0.25), b = near(s.to, 0.62, 0.02)
+      this.prop(m, 0, 1900, (k) => {
+        const back = Math.sin(part(k, 0.1, 0.42) * PI * 0.5) * 0.35, go = part(k, 0.42, 0.474), off = smooth(part(k, 0.55, 0.9))
+        m.position.copy(a).addScaledVector(h.out(s.to), -back * (1 - go)).lerp(b, go * (1 - off))
+        m.lookAt(to)
+        m.scale.setScalar((1 + go * (1 - off) * 0.35) * pop(k, 0.1, 0.9))
+      })
+      sound(900, () => { sfx.fx('hit'); h.hurt(s.to); this.boom(b, '#ffd23a', 2); this.boom(b, '#ff3b4e', 1.3, 60) })
     } else if (s.id === 'shard') {
       // 총알이 터져 조각이 사방으로 튀고, 큰 조각 하나가 느리게 돌다가 갑자기 꽂힌다.
       const a = near(s.from, 0.7, 0.3), b = near(s.to, 0.45, 0.1), m = shardOf(), aim = b.clone().sub(a).normalize()
@@ -598,6 +621,14 @@ export class Acts {
         m.scale.setScalar((1.5 + Math.sin(part(k, 0.5, 0.65) * PI) * 0.7) * pop(k, 0.12, 0.9))
       })
       this.at(D + 700, () => { sfx.fx('wanted'); this.boom(b, '#ff3b4e', 2); h.burst(b, '#ffd23a', 12, 2.2, 0.08, 0.7) })
+    } else if (id === 'peek') {
+      const m = lens()
+      this.prop(m, D, 950, (k) => {
+        this.face(m)
+        m.position.copy(gun.position).add(new THREE.Vector3(Math.sin(k * PI * 2) * 0.35, 0.12 + Math.sin(k * PI * 4) * 0.05, 0.5).applyQuaternion(h.cam.quaternion))
+        m.scale.setScalar(1.05 * pop(k, 0.15, 0.88))
+      })
+      this.at(D, () => sfx.fx('peek'))
     } else if (id === 'reverse') {
       // 한쪽으로 돌던 화살표가 멈칫했다가 뒤집혀서 거꾸로 돈다.
       const m = turnArrows()

@@ -273,7 +273,7 @@ export class Stage {
     hurt: (i) => this.hurt(i),
     kick: (n) => { this.kick = n },
     shake: (n) => { if (!calm) this.shake = Math.max(this.shake, n) },
-    twirl: (turns, ms) => { this.turning = { t0: clock(), ms, turns } },
+    twirl: (turns, ms) => { this.turning = { t0: clock(), ms, turns }; this.drumTo += turns * PI * 2 },
   })
   private flyers: Flyer[] = []
   private slices: { from: number; size: number; lift: number; frame: THREE.Object3D; parts: THREE.Object3D[] }[] = []
@@ -295,6 +295,11 @@ export class Stage {
   private aimGun = new THREE.Vector3()
   private badges: Badge[] = []
   private slide: THREE.Object3D | undefined
+  /** 리볼버에만 있다. 한 발마다 탄창이 한 칸 돌고, 겨누는 동안 공이치기가 젖혀진다. */
+  private drum: THREE.Object3D | undefined
+  private hammer: THREE.Object3D | undefined
+  private drumTo = 0
+  private gunKind = -1
 
   constructor() {
     this.r.setPixelRatio(Math.min(devicePixelRatio, 2))
@@ -346,6 +351,7 @@ export class Stage {
   idle() {
     this.view = null
     this.setTheme(0)
+    this.setGun(0)
     this.seatAll(0, Array.from({ length: 8 }, (_, i) => ({ id: -100 - i, char: -1, hp: 1 })), 0, 0)
     this.setWheel(Array(8).fill(1))
     this.setBadges([])
@@ -362,6 +368,7 @@ export class Stage {
       if (!step) this.acts.dropBullet()
     }
     this.setTheme(v.theme)
+    this.setGun(v.gun)
     const people = v.phase === 'lobby' ? v.seats.map((s) => ({ ...s, hp: v.hp })) : v.players
     this.seatAll(v.theme, people, Math.max(0, people.findIndex((p) => p.id === me)), v.hp)
     this.setWheel(v.wheel && v.phase !== 'lobby' ? v.wheel.weights : people.map(() => 1))
@@ -412,12 +419,18 @@ export class Stage {
     this.env = dress(this.r, this.scene, theme, 1.15)
     ;(this.scene.background as THREE.Texture | null)?.dispose()
     this.scene.background = skyOf(theme)
+  }
+  private setGun(kind: number) {
+    if (kind === this.gunKind) return
+    this.gunKind = kind
     this.gun.clear()
     this.gun.scale.setScalar(0.8)
-    loadGun(theme).then((g) => {
-      if (theme !== this.theme) return
+    loadGun(kind).then((g) => {
+      if (kind !== this.gunKind) return
       this.gun.add(g)
       this.slide = g.getObjectByName('Slide_Mesh')
+      this.drum = g.getObjectByName('Drum')
+      this.hammer = g.getObjectByName('Hammer')
     }, (e) => console.error('총 모델을 못 불러왔다', e))
   }
 
@@ -631,8 +644,8 @@ export class Stage {
   private doomed(i: number, now: number) {
     const v = this.view, gone = now - this.since
     if (!v) return false
-    if (v.phase === 'aim' || v.phase === 'pull') return i === v.cur && this.aiming(now)
-    if (v.phase === 'result') return i === v.cur && this.recoiled()
+    if (v.phase === 'aim' || v.phase === 'pull') return i === v.mark && this.aiming(now)
+    if (v.phase === 'result') return i === v.mark && this.recoiled()
     if (v.phase !== 'fx') return false
     const s = v.shot!.steps[v.step]
     if (s.id === 'reflect') return gone < 1200 ? i === s.from : gone > 1600 && i === s.to
@@ -641,7 +654,7 @@ export class Stage {
     if (s.id === 'dice') return i === s.to && (s.n > 0 || gone < 1500)
     if (s.id === 'power' || s.id === 'soft') return i === s.to
     if (s.id === 'shard' || s.id === 'buddy') return i === s.to && gone > 600 && gone < IMPACT[s.id]!
-    return (s.id === 'hit' || s.id === 'shield') && i === s.to && gone < IMPACT[s.id]!
+    return (s.id === 'hit' || s.id === 'shield' || s.id === 'miss') && i === s.to && gone < IMPACT[s.id]!
   }
 
   private setFace(a: Actor, face: string) {
@@ -653,11 +666,12 @@ export class Stage {
   private fire(v: View) {
     const shot = v.shot!, now = clock()
     this.kick = 1
+    this.drumTo += PI / 3
     // 소리와 불꽃이 관자놀이에서 나도록 자리를 딱 맞춘다.
-    this.gun.position.copy(this.poseAt(this.cast[v.cur], 0))
+    this.gun.position.copy(this.poseAt(this.cast[v.mark], 0))
     this.gun.updateMatrixWorld(true)
     const nose = this.gun.localToWorld(MUZZLE.clone())
-    this.cast[v.cur].winceTill = now + 450
+    this.cast[v.mark].winceTill = now + 450
     if (!shot.hit) return this.burst(nose, '#dfe6f2', 5, 0.5, 0.07, 0.8, 1.5, -0.4)
     this.flash.position.copy(nose)
     this.flash.intensity = 90
@@ -666,8 +680,8 @@ export class Stage {
     this.burst(nose, '#ff8a3d', 16, 2.6, 0.12, 0.5)
     this.burst(nose, '#f2eee6', 9, 0.9, 0.12, 0.75, 1.6, -0.5)
     // 걸린 효과가 있으면 총알이 얼굴 앞에 멈추고, 효과를 하나씩 보여준 다음에 맞는다.
-    if (shot.steps.length === 1 && shot.steps[0].id === 'hit') this.hurt(v.cur)
-    else this.acts.shoot(v.cur, nose)
+    if (shot.steps.length === 1 && shot.steps[0].id === 'hit') this.hurt(v.mark)
+    else this.acts.shoot(v.mark, nose)
   }
   private hurt(i: number) {
     const a = this.cast[i], now = clock()
@@ -708,7 +722,7 @@ export class Stage {
     const step = v.phase === 'fx' ? v.shot!.steps[v.step] : null
     // 반사탄과 파편탄은 터지는 사람 → 날아가는 모습 → 맞는 사람 순서로 따라간다.
     const cuts = step && !calm ? CUTS[step.id] : undefined, gone = now - this.since
-    const focus = !step ? v.cur : !cuts ? step.to : gone < cuts[0] ? step.from : gone > cuts[1] ? step.to : -1
+    const focus = !step ? v.mark : !cuts ? step.to : gone < cuts[0] ? step.from : gone > cuts[1] ? step.to : -1
     if (focus < 0 || (step && !cuts && WIDE.includes(step.id)) || this.gunAway()) return wide(7, 7.8, new THREE.Vector3(0, 0.2, -0.2))
     const a = this.cast[v.phase === 'over' ? v.players.findIndex((p) => p.hp > 0) : focus]
     if (!a) return wide(6, 8, new THREE.Vector3())
@@ -760,7 +774,7 @@ export class Stage {
 
     const over = v?.phase === 'over'
     this.cast.forEach((a, i) => {
-      const m = a.model, turn = !!v && v.phase !== 'lobby' && v.phase !== 'spin' && v.cur === i
+      const m = a.model, turn = !!v && v.phase !== 'lobby' && v.phase !== 'spin' && v.mark === i
       m.position.set(0, 0, 0)
       m.rotation.set(0, 0, 0)
       if (a.hp <= 0) {
@@ -817,14 +831,17 @@ export class Stage {
 
     // 총은 평소 돌림판 가운데 누워 있다가 걸린 사람 앞으로 떠오른다.
     const step = v?.phase === 'fx' ? v.shot!.steps[v.step] : null
-    const held = v && (['choose', 'draw', 'aim', 'pull', 'result', 'more'].includes(v.phase) || (v.phase === 'pass' && !this.gunAway()) || (step && step.to === v.cur && !WIDE.includes(step.id)))
-    const a = held ? this.cast[v.cur] : null
+    const held = v && (['choose', 'draw', 'aim', 'pull', 'result', 'more'].includes(v.phase) || (v.phase === 'pass' && !this.gunAway()) || (step && step.to === v.mark && !WIDE.includes(step.id)))
+    const a = held ? this.cast[v.mark] : null
     if (a && (aiming || v!.phase === 'result' || step)) {
       // 관자놀이에 총구를 댄다. 효과를 보여주는 동안은 총알이 보이게 뒤로 물러난다.
       const hit = v!.phase === 'result' && v!.shot?.hit, back = v!.phase === 'result' || step ? (this.recoiled() ? 1.1 : hit ? 0.35 : 0) : 0
-      this.gun.position.lerp(this.poseAt(a, back), 1 - Math.exp(-dt * (calm ? 60 : v!.phase === 'aim' ? 3 : 9)))
+      const crossing = v!.phase === 'pull' && v!.mark !== v!.cur && !calm, turn = this.gun.quaternion.clone()
+      this.gun.position.lerp(this.poseAt(a, back), 1 - Math.exp(-dt * (calm ? 60 : v!.phase === 'aim' ? 3 : crossing ? 5 : 9)))
       if (!calm && v!.phase === 'aim') this.gun.position.add(new THREE.Vector3(Math.sin(t * 31), Math.sin(t * 37), Math.sin(t * 27)).multiplyScalar(0.0035 * this.dread))
       this.gun.rotation.x = -this.kick * (hit ? 0.7 : 0.1)
+      // 옆 사람에게 건너갈 때는 총구가 부드럽게 돌아간다.
+      if (crossing) this.gun.quaternion.copy(turn.slerp(this.gun.quaternion.clone(), 1 - Math.exp(-dt * 6)))
     } else if (a) {
       const out = new THREE.Vector3(Math.sin(a.angle), 0, Math.cos(a.angle)), side = new THREE.Vector3(out.z, 0, -out.x)
       this.aimGun.copy(this.headOf(a)).addScaledVector(out, -1.75).addScaledVector(side, -1.15)
@@ -846,6 +863,8 @@ export class Stage {
     const twirl = Math.min(1, (now - this.turning.t0) / this.turning.ms)
     if (twirl < 1) this.gun.rotateX(this.turning.turns * PI * 2 * twirl * (2 - twirl))
     if (this.slide) this.slide.position.z = v?.phase === 'result' && v.shot?.hit ? -0.3 * this.kick : 0
+    if (this.drum) this.drum.rotation.z += (this.drumTo - this.drum.rotation.z) * (1 - Math.exp(-dt * (calm ? 60 : 9)))
+    if (this.hammer) this.hammer.rotation.x = v?.phase === 'result' ? 0 : -0.75 * this.dread
     // 걸린 효과가 있으면 총 테두리가 그 색으로 번쩍인다. 여러 색이면 돌아가며 바뀐다.
     const lit = this.badges[Math.floor(t * 1.4) % (this.badges.length || 1)]
     gunLine.visible = !!lit

@@ -15,7 +15,7 @@ export const MODES: { id: Mode; name: string; text: string }[] = [{ id: 'wheel',
 /** 방장이 고르는 실탄 수. 0은 사람 수에 맞춰 1~2발로 자동 */
 export const RATES = [0, 1, 2, 3, 4, 5]
 
-export type CardId = 'power' | 'extra' | 'shard' | 'magnet' | 'soft' | 'shield' | 'reflect' | 'swap' | 'respin' | 'clean' | 'vampire' | 'buddy' | 'wanted' | 'pass' | 'beer' | 'dice' | 'toast' | 'thief' | 'coin' | 'insure' | 'random' | 'reverse'
+export type CardId = 'power' | 'extra' | 'shard' | 'magnet' | 'soft' | 'shield' | 'reflect' | 'swap' | 'respin' | 'clean' | 'vampire' | 'buddy' | 'wanted' | 'pass' | 'beer' | 'dice' | 'toast' | 'thief' | 'coin' | 'insure' | 'random' | 'reverse' | 'peek'
 export interface Card { name: string; icon: string; kind: 'bad' | 'good' | 'odd'; text: string; now?: boolean; stack?: boolean; /** 셋 이상 살아 있을 때만 나온다. */ party?: boolean; /** 이 방식에서만 나온다. */ mode?: Mode }
 export const CARDS: Record<CardId, Card> = {
   power: { name: '강장탄', icon: '💥', kind: 'bad', text: '맞으면 피해 +1', stack: true },
@@ -40,6 +40,7 @@ export const CARDS: Record<CardId, Card> = {
   insure: { name: '보험', icon: '📜', kind: 'odd', text: '이번에 터지면 내 피해 0. 안 터지면 내 체력 −1', now: true },
   random: { name: '랜덤카드', icon: '🎰', kind: 'odd', text: '무작위 카드 한 장의 효과가 바로 적용된다', now: true },
   reverse: { name: '방향 전환', icon: '↩️', kind: 'odd', text: '지금 바로 차례가 도는 방향을 거꾸로 바꾼다', now: true, party: true, mode: 'order' },
+  peek: { name: '투시경', icon: '🔍', kind: 'good', text: '다음 총알이 실탄인지 뻥탄인지 나만 본다', now: true },
 }
 /** 도박탄 주사위의 가장 큰 눈 */
 const DICE_MAX = 3
@@ -86,14 +87,18 @@ export interface Game {
   skip: boolean
   /** 지금 차례인 사람이 이번 한 발에 보험을 들었는지 */
   insured: boolean
+  /** 투시경으로 본 다음 총알. 쏘고 나면 지워진다. 차례인 본인에게만 보낸다. */
+  peek: 'live' | 'blank' | null
   /** 방금 쓴 동전이나 랜덤카드에서 나온 것 */
   drawn: CardId | 'heads' | 'tails' | null
 }
-export type StepId = CardId | 'hit'
+/** miss는 옆 사람을 쐈는데 안 터져서 쏜 사람이 받는 벌이다. */
+export type StepId = CardId | 'hit' | 'miss'
 export type Snap = Pick<Player, 'hp' | 'shield' | 'vampire' | 'magnet'>
 /** 총에 맞은 뒤 차례로 보여줄 장면 하나. n은 이 장면까지 정해진 총알의 피해, after는 장면이 끝난 뒤의 상태 */
 export interface Step { id: StepId; from: number; to: number; n: number; text: string; after: Snap[] }
-export interface Shot { hit: boolean; lines: string[]; before: Snap[]; steps: Step[] }
+/** to는 총을 겨눈 자리 */
+export interface Shot { hit: boolean; to: number; lines: string[]; before: Snap[]; steps: Step[] }
 export type Rng = () => number
 /** 지금 총에 맞으면 깎이는 체력 [최소, 최대]. 도박탄이 없으면 둘이 같다. */
 export function damageOf(fx: CardId[]): [number, number] {
@@ -116,7 +121,7 @@ export function newGame(seats: Pick<Player, 'id' | 'name' | 'char' | 'bot'>[], r
   return {
     mode, dir: 1,
     players: seats.map(({ id, name, char, bot }) => ({ id, name, char, bot, hp, shield: false, magnet: 0, bonus: false, vampire: false, stats: { lived: 0, taken: 0, pranks: 0, dares: 0, out: 0 } })),
-    chambers: load(rate, rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, streak: 0, reloaded: false, note: '', turn: 0, again: false, skip: false, insured: false, drawn: null,
+    chambers: load(rate, rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, streak: 0, reloaded: false, note: '', turn: 0, again: false, skip: false, insured: false, peek: null, drawn: null,
   }
 }
 export const alive = (g: Game) => g.players.filter((p) => p.hp > 0)
@@ -144,6 +149,7 @@ const resting = (g: Game) => (g.streak >= MAX_STREAK || (g.skip && alive(g).leng
 function usable(g: Game, who: number) {
   const p = g.players[who]
   return IDS.filter((id) => {
+    if (id === 'peek') return g.chambers.includes(false) && g.chambers.includes(true)
     if (id === 'extra' || id === 'coin') return g.chambers.includes(false)
     if ((id === 'shield' && p.shield) || (id === 'vampire' && p.vampire)) return false
     if ((id === 'beer' || id === 'toast') && p.hp >= g.hp) return false
@@ -157,7 +163,7 @@ function usable(g: Game, who: number) {
   })
 }
 
-/** 순서대로일 때 다음 차례인 자리. 탈락한 사람은 건너뛴다. */
+/** 바로 옆자리. 탈락한 사람은 건너뛴다. 쏠 수 있는 옆 사람이고, 순서대로일 때는 다음 차례인 사람이다. */
 export function nextSeat(g: Pick<Game, 'cur' | 'dir'> & { players: Pick<Player, 'hp'>[] }) {
   const n = g.players.length
   let i = g.cur
@@ -174,7 +180,7 @@ export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
   if (g.mode === 'order' && g.cur >= 0) winner = nextSeat(g)
   g.turn++
   g.again = g.skip = g.insured = false
-  g.drawn = null
+  g.drawn = g.peek = null
   g.note = ''
   g.reloaded = !liveCount(g)
   if (g.reloaded) g.chambers = load(g.rate, rng)
@@ -244,6 +250,9 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
   } else if (id === 'reverse') {
     g.dir = g.dir === 1 ? -1 : 1
     g.note = `방향 전환! 다음은 ${g.players[nextSeat(g)].name}`
+  } else if (id === 'peek') {
+    g.peek = g.chambers[0] ? 'live' : 'blank'
+    g.note = `${g.players[g.cur].name}, 다음 총알을 슬쩍 봤다`
   } else if (id === 'pass') {
     g.skip = true
     g.note = `${g.players[g.cur].name}, 쏘지 않고 넘겼다!`
@@ -255,15 +264,17 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
 }
 
 const snap = (g: Game): Snap[] => g.players.map(({ hp, shield, vampire, magnet }) => ({ hp, shield, vampire, magnet }))
-export function fire(g: Game, rng: Rng): Shot {
+/** 방아쇠를 당긴다. at은 겨눈 자리로, 정하지 않으면 자기 자신이다. */
+export function fire(g: Game, rng: Rng, at = g.cur): Shot {
   const hit = g.chambers.shift() ?? false
   const shooter = g.cur, insured = g.insured
   g.insured = false
-  const shot: Shot = { hit, lines: [], before: snap(g), steps: [] }
+  g.peek = null
+  const shot: Shot = { hit, to: at, lines: [], before: snap(g), steps: [] }
   if (!hit) {
     const p = g.players[shooter]
-    p.stats.lived++
-    if (g.again) {
+    if (at === shooter) p.stats.lived++
+    if (g.again && at === shooter) {
       p.bonus = true
       p.stats.dares++
       shot.lines.push('배짱 성공! 다음 차례에 카드를 4장 받는다')
@@ -272,12 +283,22 @@ export function fire(g: Game, rng: Rng): Shot {
       p.hp = Math.max(1, p.hp - 1)
       shot.steps.push({ id: 'insure', from: shooter, to: shooter, n: 0, text: '안 터졌다! 보험료로 체력 −1', after: snap(g) })
     }
+    if (at !== shooter) {
+      const blocked = p.shield
+      if (blocked) p.shield = false
+      else {
+        p.hp--
+        p.stats.taken++
+        if (!p.hp) p.stats.out = g.turn
+      }
+      shot.steps.push({ id: 'miss', from: at, to: shooter, n: 0, text: blocked ? `${p.name}의 보호막이 막았다` : p.hp ? `안 터졌다! ${p.name} 체력 −1` : `안 터졌다! ${p.name} 탈락!`, after: snap(g) })
+    }
     if (g.effects.length) shot.lines.push(`효과 ${g.effects.length}개가 총에 그대로 남았다`)
     return shot
   }
   const fx = g.effects, count = (id: CardId) => fx.filter((x) => x === id).length
-  let target = shooter, n = 1
-  const step = (id: StepId, from: number, to: number, text: string) => {
+  let target = at, n = 1
+  const step = (id: Exclude<StepId, 'miss'>, from: number, to: number, text: string) => {
     shot.steps.push({ id, from, to, n, text, after: snap(g) })
     shot.lines.push(id === 'hit' ? text : `${CARDS[id].icon} ${text}`)
   }
@@ -296,8 +317,8 @@ export function fire(g: Game, rng: Rng): Shot {
   }
   // 화면에 나오는 순서대로: 누가 맞을지 → 피해가 얼마인지 → 맞는다 → 뒤따르는 효과
   if (fx.includes('reflect')) {
-    target = pick(g.players.flatMap((p, i) => (p.hp > 0 && i !== shooter ? [i] : [])), rng)
-    step('reflect', shooter, target, `${g.players[target].name}에게 튕겼다`)
+    target = pick(g.players.flatMap((p, i) => (p.hp > 0 && i !== at ? [i] : [])), rng)
+    step('reflect', at, target, `${g.players[target].name}에게 튕겼다`)
   }
   const victim = g.players[target]
   if (count('dice')) {
@@ -348,13 +369,23 @@ export function fire(g: Game, rng: Rng): Shot {
   return shot
 }
 
-/** 방금 살아남은 사람이 한 번 더 당길 수 있는지. 터질 때까지 몇 번이든 되고, 남은 게 전부 실탄이어도 된다. */
-export const canRetry = (g: Game, shot: Shot) => !shot.hit && g.chambers.length > 0
+/** 방금 살아남은 사람이 한 번 더 당길 수 있는지. 터질 때까지 몇 번이든 되고, 남은 게 전부 실탄이어도 된다. 옆 사람을 쐈으면 안 된다. */
+export const canRetry = (g: Game, shot: Shot) => !shot.hit && shot.to === g.cur && g.chambers.length > 0
 /** 한 번 더 당긴다. */
 export function retry(g: Game) { g.again = true }
 export function botRetry(g: Game, rng: Rng) {
   const risk = liveCount(g) / g.chambers.length
+  // 거의 확실히 터질 때는 한 번 더 당겨서 옆 사람을 쏜다.
+  if (risk >= 0.6) return rng() < 0.5
   return rng() < (risk <= 0.25 ? 0.4 : risk <= 0.4 ? 0.12 : 0) * (g.players[g.cur].hp > 1 ? 1 : 0.3)
+}
+
+/** 봇이 옆 사람을 쏠지. 내가 맞을 때와 빗나가서 벌을 받을 때 중 덜 아플 것 같은 쪽을 고른다. */
+export function botAim(g: Game, rng: Rng) {
+  const [low, high] = damageOf(g.effects), hurt = g.insured ? 0 : (low + high) / 2
+  if (g.peek) return g.peek === 'live' && hurt > 0
+  const risk = liveCount(g) / g.chambers.length
+  return risk * hurt > (1 - risk) * (0.7 + rng() * 0.8)
 }
 
 export interface Award { title: string; text: string; who: number[] }
@@ -386,6 +417,7 @@ export function botPick(g: Game, rng: Rng): number {
     if (id === 'beer') return g.players[g.cur].hp === 1 ? 6 : 4
     if (id === 'toast') return g.players[g.cur].hp === 1 ? 5 : 2
     if (id === 'thief') return 4
+    if (id === 'peek') return risk >= 0.25 ? 4 : 1
     if (id === 'coin') return risk >= 0.34 ? 5 : 0
     if (id === 'insure') return risk >= 0.5 ? 6 : 0
     if (id === 'random') return 2

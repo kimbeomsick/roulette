@@ -2,7 +2,9 @@
 import type { DataConnection, Peer } from 'peerjs'
 
 export const MAX_PLAYERS = 8
-const PREFIX = 'ind-roulette-6-' // 숫자는 통신 규격 번호다. 규격이 바뀌면 올려서 옛 버전과 섞이지 않게 한다.
+/** 방장 말고 들어올 수 있는 사람 수. 관람하는 사람까지 포함한다. */
+const MAX_GUESTS = 15
+const PREFIX = 'ind-roulette-7-' // 숫자는 통신 규격 번호다. 규격이 바뀌면 올려서 옛 버전과 섞이지 않게 한다.
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // 헷갈리는 글자는 뺐다.
 const TIMEOUT = 12000
 
@@ -13,8 +15,6 @@ export const net = {
   /** 방장은 0번이다. */
   slot: 0,
   code: '',
-  /** 새 사람을 받는지. 게임 중에는 막는다. */
-  open: true,
   onMessage: (_from: number, _m: Msg) => {},
   /** 방장은 나간 사람의 번호를, 손님은 방장이 사라지면 0을 받는다. */
   onLeave: (_slot: number) => {},
@@ -72,14 +72,14 @@ export async function hostRoom(): Promise<string> {
     p.once('error', (e) => no(new Error(errorText(e.type))))
   })
   if (peer !== p) throw new Error('취소했다')
-  Object.assign(net, { role: 'host', slot: 0, code, open: true })
+  Object.assign(net, { role: 'host', slot: 0, code })
   p.on('error', (e) => console.warn('[net]', e.type)) // 이미 이어진 친구와는 계속 된다.
   p.on('disconnected', () => !p.destroyed && p.reconnect())
   p.on('connection', (c) =>
     c.on('open', () => {
-      const slot = [1, 2, 3, 4, 5, 6, 7].find((n) => !links.has(n))
-      if (!net.open || slot === undefined) {
-        c.send({ t: 'no', text: net.open ? '방이 꽉 찼다' : '이미 게임 중이다. 판이 끝나면 들어와라' })
+      const slot = Array.from({ length: MAX_GUESTS }, (_, i) => i + 1).find((n) => !links.has(n))
+      if (slot === undefined) {
+        c.send({ t: 'no', text: '방이 꽉 찼다' })
         setTimeout(() => c.close(), 800)
         return
       }
@@ -129,6 +129,6 @@ export function leaveNet() {
   links = new Map()
   peer?.destroy()
   peer = null
-  Object.assign(net, { role: 'solo', slot: 0, code: '', open: true })
+  Object.assign(net, { role: 'solo', slot: 0, code: '' })
 }
 addEventListener('pagehide', leaveNet)

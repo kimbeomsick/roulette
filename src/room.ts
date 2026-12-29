@@ -1,6 +1,7 @@
 // 방장이 돌리는 진행 담당. 규칙(engine)과 시간을 맞추고, 바뀔 때마다 모두에게 화면 정보(View)를 보낸다.
-import { HPS, MAX_HP, MODES, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, speedOf, spin, type CardId, type Game, type Mode, type Player, type Shot, type StepId } from './engine.ts'
+import { HPS, MAX_HP, MODES, RATES, alive, botAim, botPick, botRetry, canRetry, fire, liveCount, newGame, nextSeat, play, retry, speedOf, spin, type CardId, type Game, type Mode, type Player, type Shot, type StepId } from './engine.ts'
 import { later, setSpeed } from './clock.ts'
+import { GUNS } from './gun.ts'
 import { MAX_PLAYERS, net, send, sendTo, type Msg } from './net.ts'
 import { THEMES } from './themes.ts'
 
@@ -8,11 +9,17 @@ export type Phase = 'lobby' | 'spin' | 'choose' | 'draw' | 'aim' | 'pull' | 'res
 export interface Seat { id: number; name: string; char: number; bot: boolean }
 /** 화면에 필요한 전부. 어느 칸이 실탄인지는 넣지 않는다. */
 export interface View {
-  seq: number; phase: Phase; theme: number; mode: Mode; dir: Game['dir']; rate: number; hp: number; code: string; seats: Seat[]
+  seq: number; phase: Phase; theme: number; gun: number; mode: Mode; dir: Game['dir']; rate: number; hp: number; code: string; seats: Seat[]
+  /** 캐릭터를 고르지 않고 구경하는 사람들의 이름 */
+  watchers: string[]
   players: Player[]; left: number; live: number; effects: CardId[]
   /** 고르는 중인 본인에게만 카드를 보내고, 남에게는 장수만 알 수 있게 null로 채운다. */
   hand: (CardId | null)[]
   cur: number; turn: number; ms: number
+  /** 총이 겨누는 자리. 옆 사람을 쏠 때만 cur와 다르다. */
+  mark: number
+  /** 투시경으로 본 다음 총알. 본인에게만 보낸다. */
+  peek: Game['peek']
   /** 게임 배속. ms는 배속을 곱하기 전의 시간이다. */
   speed: number
   /** 한 번 더 당기는 중 */
@@ -27,9 +34,9 @@ export interface View {
   /** phase가 fx일 때 shot.steps에서 지금 보여주는 장면 */
   step: number
 }
-const TIME = { spin: 3600, next: 1600, choose: 15000, draw: 2700, aim: 7000, pull: 750, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
+const TIME = { spin: 3600, next: 1600, choose: 15000, draw: 2700, aim: 9000, pull: 750, point: 1700, click: 1900, bang: 3600, show: 2200, more: 7000, freeze: 1300, pass: 2900 }
 /** 총에 맞은 뒤 카드마다 보여주는 시간. hit은 깨지는 하트 수만큼 늘어난다. */
-const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, dice: 2700, insure: 2400, magnet: 2100 }
+const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, dice: 2700, insure: 2400, magnet: 2100, miss: 2300 }
 const BOT = { choose: 1500, aim: 2300, more: 1100 }
 /** 앞의 여섯 개는 봇도 쓴다. */
 export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏', '🖕', '🤬', '💩', '🤡', '🥱', '👎', 'ㅋㅋㅋ', '쫄?', '꺼져', '🍵']
@@ -39,10 +46,12 @@ const EMOTE_GAP = 700
 
 let phase: Phase = 'lobby'
 let mode: Mode = 'wheel'
-let theme = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
+let theme = 0, gun = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
 let seats: Seat[] = []
 let g: Game | null = null
 let step = -1
+/** 옆 사람을 겨눴으면 그 자리 */
+let mark: number | null = null
 /** 동전이나 랜덤카드를 뽑기 전의 게임. 뽑는 동안 이걸 보여줘서 결과가 미리 새지 않는다. */
 let frozen: Game | null = null
 let wheel: View['wheel'] = null, played: CardId | null = null, draw: View['draw'] = null, shot: Shot | null = null
@@ -64,17 +73,17 @@ const speed = () => (g && phase !== 'over' ? speedOf(g) : 1)
 const view = (): View => {
   const g = shownGame()
   return {
-  seq, phase, theme, mode, dir: g?.dir ?? 1, rate, hp, code: net.code, seats, ms, speed: speed(), wheel, played, shot, step,
+  seq, phase, theme, gun, mode, dir: g?.dir ?? 1, rate, hp, code: net.code, seats, watchers: [...names].flatMap(([id, name]) => (seats.some((s) => s.id === id) ? [] : [name])), ms, speed: speed(), wheel, played, shot, step,
   players: shownPlayers(), left: g?.chambers.length ?? 0, live: g ? liveCount(g) : 0,
   effects: g?.effects ?? [], hand: g?.hand ?? [], cur: g?.cur ?? -1, turn: g?.turn ?? 0, again: g?.again ?? false, reloaded: g?.reloaded ?? false, note: g?.note ?? '',
-  draw, insured: g?.insured ?? false,
+  draw, insured: g?.insured ?? false, mark: mark ?? g?.cur ?? -1, peek: g?.peek ?? null,
   }
 }
+const hide = (v: View): View => ({ ...v, hand: v.hand.map(() => null), peek: null })
 function push() {
   seq++
-  const v = structuredClone(view())
-  const hidden = { ...v, hand: v.hand.map(() => null) }
-  const own = phase === 'choose' ? v.players[v.cur].id : -1
+  const v = structuredClone(view()), hidden = hide(v)
+  const own = phase === 'choose' || phase === 'aim' ? v.players[v.cur].id : -1
   for (const id of names.keys()) if (id !== 0) sendTo(id, { t: 'view', v: id === own ? v : hidden })
   show(own === 0 ? v : hidden)
 }
@@ -89,13 +98,7 @@ function go(next: Phase, wait = 0, then?: () => void) {
 
 const freeChar = () => THEMES[theme].chars.findIndex((_, i) => !seats.some((s) => s.char === i))
 function sit(id: number, name: string, bot = false) {
-  if (seats.some((s) => s.id === id)) return
-  if (seats.length >= MAX_PLAYERS) {
-    const i = seats.findLastIndex((s) => s.bot)
-    if (bot || i < 0) return
-    seats.splice(i, 1)
-  }
-  seats.push({ id, name, char: freeChar(), bot })
+  if (seats.length < MAX_PLAYERS) seats.push({ id, name, char: freeChar(), bot })
 }
 function addBot() {
   const id = Math.max(99, ...seats.map((s) => s.id)) + 1
@@ -104,7 +107,7 @@ function addBot() {
 
 function nextSpin() {
   if (!g) return
-  played = shot = draw = null
+  played = shot = draw = mark = null
   const got = spin(g, Math.random), order = g.mode === 'order'
   wheel = order ? null : { ...got, stop: 0.12 + Math.random() * 0.76 }
   go('spin', order ? TIME.next : TIME.spin, choose)
@@ -133,12 +136,16 @@ function ready() {
 }
 function aim() {
   // 고른 카드를 크게 보여주는 동안은 시간을 더 준다.
-  go('aim', (g!.players[g!.cur].bot ? BOT.aim : TIME.aim) + (played ? TIME.show : 0), pull)
+  const bot = g!.players[g!.cur].bot
+  go('aim', (bot ? BOT.aim : TIME.aim) + (played ? TIME.show : 0), () => pull(bot && botAim(g!, Math.random)))
 }
-/** 방아쇠를 당기는 순간. 모든 소리가 멎고, 잠깐 뒤에 결과가 나온다. */
-function pull() { go('pull', TIME.pull, shoot) }
+/** 방아쇠를 당기는 순간. 모든 소리가 멎고, 잠깐 뒤에 결과가 나온다. 옆 사람을 쏘면 총이 건너갈 시간을 준다. */
+function pull(other: boolean) {
+  mark = other ? nextSeat(g!) : null
+  go('pull', other ? TIME.point : TIME.pull, shoot)
+}
 function shoot() {
-  shot = fire(g!, Math.random)
+  shot = fire(g!, Math.random, mark ?? g!.cur)
   botReact(shot.hit)
   if (plain(shot)) go('result', shot.hit ? TIME.bang : TIME.click, settle)
   else go('result', TIME.freeze, () => showStep(0))
@@ -166,7 +173,7 @@ function more() {
 function dare() {
   retry(g!)
   g!.note = ''
-  played = shot = draw = null
+  played = shot = draw = mark = null
   aim()
 }
 
@@ -192,42 +199,48 @@ export function act(id: number, m: Msg) {
   if (m.t === 'emote') return emote(id, Number(m.n))
   if (m.t === 'hello') {
     names.set(id, String(m.name ?? '').trim().slice(0, 8) || '손님')
-    if (phase === 'lobby') sit(id, names.get(id)!)
-    push()
+    // 게임 중에 들어온 사람에게만 보내서, 다른 사람의 연출을 끊지 않는다.
+    phase === 'lobby' ? push() : sendTo(id, { t: 'view', v: hide(view()) })
   } else if (phase === 'lobby') {
     if (m.t === 'char') {
       const n = Number(m.n), me = seats.find((s) => s.id === id)
-      if (!me || !THEMES[theme].chars[n]) return
+      if (!THEMES[theme].chars[n] || !names.has(id)) return
       const other = seats.find((s) => s.char === n)
-      if (other && !other.bot) return
-      if (other) other.char = me.char
-      me.char = n
+      // 내 캐릭터를 다시 누르면 자리에서 일어나 관람한다.
+      if (me && other === me) seats = seats.filter((s) => s !== me)
+      else if (other && !other.bot) return
+      else {
+        // 봇의 캐릭터를 고르면 봇이 다른 캐릭터로 옮기고, 남은 캐릭터가 없으면 빠진다.
+        const left = me ? me.char : freeChar()
+        if (other && left < 0) seats = seats.filter((s) => s !== other)
+        else if (other) other.char = left
+        if (me) me.char = n
+        else seats.push({ id, name: names.get(id)!, char: n, bot: false })
+      }
     } else if (host && m.t === 'theme' && THEMES[Number(m.n)]) theme = Number(m.n)
+    else if (host && m.t === 'gun' && GUNS[Number(m.n)]) gun = Number(m.n)
     else if (host && m.t === 'mode' && MODES[Number(m.n)]) mode = MODES[Number(m.n)].id
     else if (host && m.t === 'rate' && RATES.includes(Number(m.n))) rate = Number(m.n)
     else if (host && m.t === 'hp' && HPS.includes(Number(m.n))) hp = Number(m.n)
     else if (m.t === 'name') {
       const me = seats.find((s) => s.id === id), name = String(m.name ?? '').trim().slice(0, 8)
-      if (!me || !name) return
-      me.name = name
+      if (!name || !names.has(id)) return
+      if (me) me.name = name
       names.set(id, name)
     }
     else if (host && m.t === 'bot') addBot()
     else if (host && m.t === 'unbot') { const i = seats.findLastIndex((s) => s.bot); if (i >= 0) seats.splice(i, 1) }
     else if (host && m.t === 'start' && seats.length > 1) {
-      net.open = false
       g = newGame(seats.map((s) => ({ ...s, name: s.name || THEMES[theme].chars[s.char].name })), Math.random, rate, hp, mode)
       return nextSpin()
     } else return
     push()
-  } else if (m.t === 'skip' && phase === 'spin') choose()
+  } else if (m.t === 'skip' && phase === 'spin' && g?.players.some((p) => p.id === id)) choose()
   else if (m.t === 'card' && phase === 'choose' && mine) load(Number(m.i))
-  else if (m.t === 'fire' && phase === 'aim' && mine) pull()
+  else if (m.t === 'fire' && phase === 'aim' && mine) pull(!!m.other)
   else if (m.t === 'more' && phase === 'more' && mine) m.y ? dare() : nextSpin()
   else if (m.t === 'again' && phase === 'over' && host) {
     g = null
-    net.open = true
-    for (const [id, name] of names) sit(id, name)
     go('lobby')
   }
 }
@@ -252,7 +265,8 @@ export function openRoom(name: string, bots: number, onView: (v: View) => void, 
       if (g!.players[g!.cur] === p && phase === 'aim') return aim()
       if (g!.players[g!.cur] === p && phase === 'more') return nextSpin()
     }
-    push()
+    // 관람하던 사람이 나갈 때는 진행 중인 연출을 끊지 않는다.
+    if (p || phase === 'lobby') push()
   }
   push()
 }
@@ -263,5 +277,5 @@ export function closeRoom() {
   phase = 'lobby'
   seats = []
   names.clear()
-  g = frozen = wheel = played = shot = draw = null
+  g = frozen = wheel = played = shot = draw = mark = null
 }

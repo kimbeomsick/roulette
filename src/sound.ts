@@ -71,6 +71,7 @@ export const sfx = {
       respin: () => [0, 1, 2, 3, 4, 5, 6, 7].forEach((i) => tone(900 + i * 60, 0.03, 'square', 0.1, 900, i * 0.1)),
       clean: () => tone(2600, 0.16, 'sawtooth', 0.035, 900),
       wanted: () => { tone(880, 0.1, 'square', 0.12); tone(1320, 0.2, 'square', 0.12, 1320, 0.1) },
+      peek: () => [0, 0.16, 0.34].forEach((t, i) => tone(700 + i * 260, 0.16, 'sine', 0.18, 900 + i * 300, t)),
       reverse: () => { tone(420, 0.28, 'triangle', 0.22, 1150); tone(1150, 0.32, 'triangle', 0.22, 380, 0.42) },
       pass: () => tone(400, 0.5, 'triangle', 0.2, 1100),
     }

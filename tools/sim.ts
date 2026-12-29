@@ -1,6 +1,6 @@
 // 봇끼리 수천 판을 돌려 규칙이 깨지지 않는지, 한 판이 얼마나 걸리는지 본다.
 import assert from 'node:assert/strict'
-import { CARDS, RATES, alive, awards, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, play, retry, speedOf, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
+import { CARDS, RATES, alive, awards, botAim, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, nextSeat, play, retry, speedOf, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
 const rng = Math.random
 const SEC = Number(process.argv[2] ?? 13) // 사람 기준 한 차례에 걸리는 초
 
@@ -70,7 +70,7 @@ g = rig([]); use(g, 'pass'); assert.equal(g.chambers.length, 2); { const r = spi
 g = Object.assign(rig(['reflect'], false), { chambers: [false, true, false] }); let s = fire(g, rng); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(s.hit); bounced(g); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fire(g, rng); retry(g); s = fire(g, rng); assert(g.players[0].bonus); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(canRetry(g, s) && !s.hit); assert.deepEqual(g.chambers, [true]); retry(g); s = fire(g, rng); assert(s.hit && !canRetry(g, s)); assert.equal(g.players[0].stats.dares, 2)
 g.players[1].hp = g.players[2].hp = 0; spin(g, rng); assert.equal(g.hand.length, 4); assert.equal(g.players[0].bonus, false)
-g = Object.assign(rig([], false), { chambers: [false, true] }); s = fire(g, rng); assert(canRetry(g, s) && !botRetry(g, rng)); retry(g); assert(fire(g, rng).hit)
+g = Object.assign(rig([], false), { chambers: [false, true] }); s = fire(g, rng); assert(canRetry(g, s)); retry(g); assert(fire(g, rng).hit)
 
 // 5번째 차례부터 빨라지고, 10번째 차례부터 더 빨라진다
 g = newGame(seat(4), rng); for (const [turn, speed] of [[4, 1], [5, 1.5], [9, 1.5], [10, 2]]) { g.turn = turn; assert.equal(speedOf(g), speed) }
@@ -109,10 +109,24 @@ for (const [n, rate, want] of [[4, 0, 1], [6, 0, 2], [6, 3, 3]]) {
   assert(!seen.wheel.has('reverse') && seen.wheel.has('magnet') && seen.wheel.has('wanted'))
 }
 
+// 옆 사람 쏘기: 터지면 옆 사람이 효과까지 맞고, 안 터지면 쏜 사람이 1을 잃고 차례가 끝난다. 보호막은 벌도 막는다
+g = rig(['power']); s = fire(g, rng, nextSeat(g)); assert.deepEqual(g.players.map((p) => p.hp), [3, 1, 3])
+g = rig([], false); s = fire(g, rng, nextSeat(g)); assert.deepEqual(g.players.map((p) => p.hp), [2, 3, 3]); assert.deepEqual(s.steps.map((x) => x.id), ['miss']); assert(!canRetry(g, s)); assert.equal(g.players[0].stats.lived, 0)
+g = rig([], false); g.players[0].hp = 1; fire(g, rng, 1); assert.equal(g.players[0].hp, 0); assert.equal(alive(g).length, 2)
+g = rig([], false); g.players[0].shield = true; fire(g, rng, 1); assert.equal(g.players[0].hp, 3); assert(!g.players[0].shield)
+g = rig([]); g.players[1].hp = 0; assert.equal(nextSeat(g), 2)
+{ const hits = new Set<number>(); for (let k = 0; k < 200; k++) { g = rig(['reflect']); s = fire(g, rng, 1); assert.equal(g.players[1].hp, 3); hits.add(s.steps[0].to) } assert.deepEqual([...hits].sort(), [0, 2]) }
+g = rig([]); use(g, 'insure'); fire(g, rng, 1); assert.deepEqual(g.players.map((p) => p.hp), [3, 2, 3])
+// 투시경은 다음 총알을 맞게 알려 주고, 쏘거나 차례가 바뀌면 지워진다. 뻔할 때는 나오지 않는다
+for (const live of [true, false]) { g = rig([], live); g.chambers[1] = !live; use(g, 'peek'); assert.equal(g.peek, live ? 'live' : 'blank'); assert.equal(botAim(g, rng), live); assert.equal(fire(g, rng).hit, live); assert.equal(g.peek, null) }
+for (let k = 0; k < 300; k++) { g = Object.assign(rig([]), { chambers: [true, true] }); spin(g, rng); assert(!g.hand.includes('peek')) }
+
 /** 한 차례를 끝까지. 더 당기는 것까지 포함한다. */
+let shots = 0, others = 0
 function shoot(g: Game) {
-  let s = fire(g, rng)
-  while (canRetry(g, s) && botRetry(g, rng)) { retry(g); s = fire(g, rng) }
+  const pull = () => { const other = botAim(g, rng); shots++; if (other) others++; return fire(g, rng, other ? nextSeat(g) : g.cur) }
+  let s = pull()
+  while (canRetry(g, s) && botRetry(g, rng)) { retry(g); s = pull() }
 }
 for (const mode of ['wheel', 'order'] as const) for (const n of [2, 3, 4, 5, 6, 7, 8]) {
   const turns: number[] = [], firstOut: number[] = [], wins = Array(n).fill(0)
@@ -161,3 +175,4 @@ for (const rate of RATES.slice(1)) {
   console.log(`실탄 ${rate}/6 | 보통 ${mid.join(' | ')}`)
 }
 console.log('규칙 검사 통과')
+console.log(`봇이 옆 사람을 쏜 비율 ${((others / shots) * 100).toFixed(0)}%`)
