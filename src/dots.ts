@@ -14,6 +14,18 @@ export const DOTS = {
   scream: ['..kkkkk..', '.kwwwwwk.', 'kkwdwdwkk', 'kdddddddk', 'kdddddddk', 'kdddddddk', 'kddtttddk', 'kdtttttdk', '.kdtttdk.', '..kkkkk..'],
   smile: ['k.......k', '.k.....k.', '..kkkkk..'],
   frown: ['..kkkkk..', '.k.....k.', 'k.......k'],
+  // 아픈 얼굴. 우는 눈, 도는 눈, 처진 눈은 Tiny RPG - Emoji Pack I(tiopalada, CC0)의 그림을 옮겨 고쳤다.
+  // https://opengameart.org/content/tiny-rpg-emoji-pack-i
+  sob: ['....##.', '.###...', '.......', '#...##.', 'b###...', 'bb.....', 'bc.....', 'cc.....', 'cb.....', 'bb.....', 'bc.....'],
+  dizzy: ['...###..', '..#...#.', '#.#.##.#', '#.#..#.#', '#..##..#', '##....#.', '..####..'],
+  droop: ['....###', '.####..', '.......', '..#####', '...###.'],
+  wet: ['..kkkk..', '.kwwwwk.', 'kwkkkwwk', 'kwkwkkwk', 'kwkkkkwk', 'kbwkkwbk', '.kbccbk.', '..kkkk..', '...cc...', '...bb...'],
+  puffed: ['.ppppp.', 'ppppppp', 'pkkkkkp', 'ppppppp', '.ppppp.'],
+  grit: ['kkkkkkkkk', 'kwwkwkwwk', 'kkkkkkkkk', 'kwwkwkwwk', 'kkkkkkkkk'],
+  wobble: ['.kk...kk.', 'k..k.k..k', '....k....'],
+  bawl: ['..kkkkk..', '.kdddddk.', 'kdddddddk', 'kddtttddk', 'kkkkkkkkk'],
+  bleed: ['kkkkkkkkk', 'kwwkwkwwk', 'kkkkkkkkk', 'kwwkwkwwk', 'kkkkkkkkk', '......rr.', '......r..', '......r..'],
+  tongue: ['kkkkkkkkk', '....ktttk', '....ktttk', '.....kkk.'],
   // 저마다 다른 입
   ooh: ['.kkk.', 'kkkkk', 'kkkkk', 'kkkkk', 'kkkkk', '.kkk.'],
   laugh: ['kkkkkkkkk', 'kdddddddk', '.kdtttdk.', '..kkkkk..'],
@@ -26,7 +38,20 @@ export const DOTS = {
   skull: ['.kkkkk.', 'kkkkkkk', 'k..k..k', 'kkkkkkk', '.kk.kk.', '.k.k.k.'],
   lantern: ['y.........y', 'yy.......yy', '.yyyyyyyyy.', '..yy.y.yy..', '...y...y...'],
 }
-const INKS: Record<string, string> = { k: '#14101c', w: '#f4f1fa', r: '#e0404a', p: '#5a3a66', d: '#8a1226', t: '#ff7f8e', y: '#ffe14d' }
+type Dot = keyof typeof DOTS
+/** 평소가 아닌 얼굴 [왼눈, 오른눈, 입]. 겁에 질린 얼굴(terror)은 움직이는 부분이 있어서 kit에서 따로 만든다. */
+export const FACES: Record<string, [Dot, Dot, Dot]> = {
+  wince: ['wince', 'wince', 'grit'], out: ['out', 'out', 'tongue'],
+  sting1: ['droop', 'droop', 'wobble'], sting2: ['wince', 'droop', 'wobble'],
+  tears1: ['wet', 'wet', 'frown'], tears2: ['wince', 'wet', 'grit'],
+  agony1: ['sob', 'sob', 'bawl'], agony2: ['dizzy', 'dizzy', 'bleed'], agony3: ['puffed', 'sob', 'bleed'],
+}
+/** 맞고 나서 짓는 아픈 표정. 남은 체력이 적을수록 심하고, 그 안에서 무작위로 고른다. */
+export function painFace(hp: number) {
+  const list = hp > 2 ? ['sting1', 'sting2'] : hp === 2 ? ['tears1', 'tears2'] : ['agony1', 'agony2', 'agony3']
+  return list[Math.floor(Math.random() * list.length)]
+}
+const INKS: Record<string, string> = { k: '#14101c', w: '#f4f1fa', r: '#e0404a', p: '#5a3a66', d: '#8a1226', t: '#ff7f8e', y: '#ffe14d', b: '#4393d6', c: '#07c3ee' }
 const skin = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false })
 const made = new Map<string, THREE.BufferGeometry>()
 

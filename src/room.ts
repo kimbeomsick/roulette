@@ -1,6 +1,7 @@
 // 방장이 돌리는 진행 담당. 규칙(engine)과 시간을 맞추고, 바뀔 때마다 모두에게 화면 정보(View)를 보낸다.
-import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, spin, type CardId, type Game, type Player, type Shot, type StepId } from './engine.ts'
-import { MAX_PLAYERS, net, send, type Msg } from './net.ts'
+import { HPS, MAX_HP, RATES, alive, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, speedOf, spin, type CardId, type Game, type Player, type Shot, type StepId } from './engine.ts'
+import { later, setSpeed } from './clock.ts'
+import { MAX_PLAYERS, net, send, sendTo, type Msg } from './net.ts'
 import { THEMES } from './themes.ts'
 
 export type Phase = 'lobby' | 'spin' | 'choose' | 'draw' | 'aim' | 'pull' | 'result' | 'fx' | 'more' | 'pass' | 'over'
@@ -8,8 +9,12 @@ export interface Seat { id: number; name: string; char: number; bot: boolean }
 /** 화면에 필요한 전부. 어느 칸이 실탄인지는 넣지 않는다. */
 export interface View {
   seq: number; phase: Phase; theme: number; rate: number; hp: number; code: string; seats: Seat[]
-  players: Player[]; left: number; live: number; effects: CardId[]; hand: CardId[]
+  players: Player[]; left: number; live: number; effects: CardId[]
+  /** 고르는 중인 본인에게만 카드를 보내고, 남에게는 장수만 알 수 있게 null로 채운다. */
+  hand: (CardId | null)[]
   cur: number; turn: number; ms: number
+  /** 게임 배속. ms는 배속을 곱하기 전의 시간이다. */
+  speed: number
   /** 한 번 더 당기는 중 */
   again: boolean
   reloaded: boolean
@@ -25,7 +30,10 @@ const TIME = { spin: 3600, choose: 15000, draw: 2700, aim: 7000, pull: 750, clic
 /** 총에 맞은 뒤 카드마다 보여주는 시간. hit은 깨지는 하트 수만큼 늘어난다. */
 const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, dice: 2700, insure: 2400, magnet: 2100 }
 const BOT = { choose: 1500, aim: 2300, more: 1100 }
-export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏']
+/** 앞의 여섯 개는 봇도 쓴다. */
+export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏', '🖕', '🤬', '💩', '🤡', '🥱', '👎', 'ㅋㅋㅋ', '쫄?', '꺼져', '🍵']
+/** 캐릭터가 앉았다 일어났다 하는 티배깅 */
+export const TEABAG = EMOTES.indexOf('🍵')
 const EMOTE_GAP = 700
 
 let phase: Phase = 'lobby'
@@ -50,10 +58,11 @@ function shownPlayers() {
   const snap = !shot ? null : phase === 'fx' ? shot.steps[step].after : phase === 'result' && !plain(shot) ? shot.before : null
   return snap ? list.map((p, i) => ({ ...p, ...snap[i] })) : list
 }
+const speed = () => (g && phase !== 'over' ? speedOf(g) : 1)
 const view = (): View => {
   const g = shownGame()
   return {
-  seq, phase, theme, rate, hp, code: net.code, seats, ms, wheel, played, shot, step,
+  seq, phase, theme, rate, hp, code: net.code, seats, ms, speed: speed(), wheel, played, shot, step,
   players: shownPlayers(), left: g?.chambers.length ?? 0, live: g ? liveCount(g) : 0,
   effects: g?.effects ?? [], hand: g?.hand ?? [], cur: g?.cur ?? -1, turn: g?.turn ?? 0, again: g?.again ?? false, reloaded: g?.reloaded ?? false, note: g?.note ?? '',
   draw, insured: g?.insured ?? false,
@@ -62,14 +71,17 @@ const view = (): View => {
 function push() {
   seq++
   const v = structuredClone(view())
-  send({ t: 'view', v })
-  show(v)
+  const hidden = { ...v, hand: v.hand.map(() => null) }
+  const own = phase === 'choose' ? v.players[v.cur].id : -1
+  for (const id of names.keys()) if (id !== 0) sendTo(id, { t: 'view', v: id === own ? v : hidden })
+  show(own === 0 ? v : hidden)
 }
 function go(next: Phase, wait = 0, then?: () => void) {
   clearTimeout(timer)
   phase = next
   ms = wait
-  if (then) timer = window.setTimeout(then, wait)
+  setSpeed(speed())
+  if (then) timer = later(then, wait)
   push()
 }
 

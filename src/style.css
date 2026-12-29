@@ -24,7 +24,7 @@ input{background:var(--ink);color:var(--paper);border:3px solid var(--rim);borde
 #look div{display:grid;gap:6px;align-content:start}#look b{font-size:14px;color:var(--hot)}#look button{padding:5px 14px;font-size:14px;box-shadow:none}#look button[aria-pressed=true]{background:var(--hot)}
 #dark{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .7s;background:radial-gradient(ellipse at 45% 45%,transparent 28%,rgba(40,0,8,.6) 68%,rgba(8,0,4,.95));transform:scale(1.06)}.hush{font-size:40px;font-weight:900}
 #dark{inset:-4%}
-#emotes nav{position:fixed;z-index:3;right:12px;top:50%;display:grid;gap:6px}#emotes nav button{width:42px;height:42px;padding:0;font-size:21px;line-height:1;border-radius:50%;background:color-mix(in srgb,var(--ink) 80%,transparent);border-width:2px;box-shadow:none}#emotes nav button:hover{transform:scale(1.15)}
+#emotes nav{position:fixed;z-index:3;right:12px;bottom:12px;display:grid;grid-template-columns:repeat(2,auto);gap:6px}#emotes nav .text{font-size:13px;font-weight:900;color:var(--paper)}.emote i.text{font-weight:900;color:#fff;-webkit-text-stroke:9px var(--ink);paint-order:stroke fill}#emotes nav button{width:42px;height:42px;padding:0;font-size:21px;line-height:1;border-radius:50%;background:color-mix(in srgb,var(--ink) 80%,transparent);border-width:2px;box-shadow:none}#emotes nav button:hover{transform:scale(1.15)}
 body:is([data-phase=home],[data-phase=lobby]) #emotes{display:none}
 .emote{position:fixed;left:0;top:0;z-index:4;pointer-events:none}.emote>div{display:flex;align-items:center;gap:6px;animation:emote 2.2s both}.emote i{font-style:normal;font-size:clamp(44px,6vw,72px);line-height:1;filter:drop-shadow(0 4px 0 #14101c88)}.emote b{display:none}
 .emote.off>div{background:color-mix(in srgb,var(--ink) 84%,transparent);border-radius:22px;padding:3px 14px 3px 6px}.emote.off i{font-size:28px;filter:none}.emote.off b{display:block;font-size:14px}
@@ -110,7 +110,7 @@ body:is([data-phase=home],[data-phase=lobby]) #emotes{display:none}
 .card span{flex:1;display:grid;place-items:center;font-size:.82em;font-weight:700;padding:0 .3em}
 .hand .card{animation:deal .32s backwards}.hand .card:first-child{rotate:-4deg;translate:0 5px}.hand .card:nth-child(3){rotate:4deg;translate:0 5px;animation-delay:.16s}.hand .card:nth-child(2){animation-delay:.08s}.hand .card:nth-child(4){rotate:7deg;translate:0 14px;animation-delay:.24s}@keyframes deal{from{transform:translateY(120px) rotate(14deg);opacity:0}}
 .hand .card:disabled{opacity:1}.hand .card:is(:hover,:focus-visible):enabled{transform:translateY(-14px) scale(1.06);box-shadow:0 5px 0 var(--ink),0 0 26px 4px var(--k);z-index:2;filter:none}
-.watch{font-size:12px}.watch .card{height:8.9em}.watch .card span{display:none}.watch .card b{font-size:1.2em}
+.watch{font-size:12px}.watch .card{height:8.9em}.watch .card span{display:none}.watch .card b{font-size:1.2em}.card.down{justify-content:center;background:#3b2a4a;color:#f2b632}
 .loading{position:absolute;left:50%;top:44%;font-size:clamp(20px,3.7vh,30px);animation:insert 1.5s both;pointer-events:none;z-index:4}
 @keyframes insert{0%{transform:translate(-50%,40%) scale(.4) rotate(-8deg);opacity:0}14%{transform:translate(-50%,-50%) scale(1.1);opacity:1}20%,80%{transform:translate(-50%,-50%);opacity:1}100%{transform:translate(60%,-90%) scale(.08) rotate(160deg);opacity:0}}
 .loading.reel{animation:none;transform:translate(-50%,-50%)}.loading.reel.got{animation:got .4s both}@keyframes got{0%{transform:translate(-50%,-50%) scale(1)}40%{transform:translate(-50%,-50%) scale(1.22)}100%{transform:translate(-50%,-50%) scale(1)}}
@@ -158,7 +158,7 @@ body:is([data-phase=home],[data-phase=lobby]) #emotes{display:none}
 /* 휴대폰에서는 반응을 단추 하나로 접고, 게임 시작은 늘 아래에 띄운다. */
 #emotes nav .open{display:none}
 @media (max-width:760px),(max-height:520px){
-  #emotes nav:not(.on) button:not(.open){display:none}#emotes nav .open{display:block;order:9}#emotes nav{gap:4px}#emotes nav button{width:40px;height:40px;font-size:20px}
+  #emotes nav:not(.on) button:not(.open){display:none}#emotes nav .open{display:block;order:9;grid-column:-2}#emotes nav{gap:4px;grid-template-columns:repeat(4,auto)}#emotes nav:not(.on){grid-template-columns:auto}#emotes nav button{width:40px;height:40px;font-size:20px}
   .go{position:fixed;z-index:3;left:0;right:0;bottom:0;padding:16px 14px 10px;background:linear-gradient(transparent,var(--ink) 45%)}.go button{max-width:520px;font-size:20px;padding:11px}
 }
 @media (prefers-reduced-motion:reduce){*:not(.bar i){animation-duration:.01ms!important;animation-iteration-count:1!important}.card.loading{animation:show 1.5s both!important}.card.loading.reel{animation:none!important}}

@@ -8,6 +8,8 @@ import { FILTERS, RES, Retro } from './retro.ts'
 import type { View } from './room.ts'
 import { sfx } from './sound.ts'
 import { THEMES } from './themes.ts'
+import { clock, later } from './clock.ts'
+import { painFace } from './dots.ts'
 import { surround } from './surface.ts'
 import { FLOOR, LAMP_Y, LOOKS, buildWorld } from './world.ts'
 
@@ -63,7 +65,7 @@ function dress(r: THREE.WebGLRenderer, scene: THREE.Scene, theme: number, power:
 function makeChar(theme: number, char: number) {
   const k = new Kit(), c = THEMES[theme].chars[char]
   c.build(k, c.color)
-  k.terror()
+  k.faces()
   return k.group
 }
 
@@ -233,6 +235,10 @@ interface Heart { box: THREE.Group; red: THREE.Object3D; breakAt: number; bornAt
 interface Actor {
   id: number; seat: THREE.Group; model: THREE.Group; angle: number; hp: number; hurtAt: number; outAt: number
   bubble: THREE.Mesh; shield: boolean; shieldAt: number; hearts: Heart[]; sweat: THREE.Object3D[]; face: string; winceTill: number
+  /** 맞고 나서 다음 돌림판까지 짓는 아픈 표정과 시작하는 때. 없으면 빈 글자 */
+  pain: string; painAt: number
+  /** 티배깅을 시작한 때 */
+  bagAt: number
 }
 /** 상대에게 날아가는 하트 */
 interface Flyer { m: THREE.Group; from: Heart; to: Heart; t0: number }
@@ -267,7 +273,7 @@ export class Stage {
     hurt: (i) => this.hurt(i),
     kick: (n) => { this.kick = n },
     shake: (n) => { if (!calm) this.shake = Math.max(this.shake, n) },
-    twirl: (turns, ms) => { this.turning = { t0: performance.now(), ms, turns } },
+    twirl: (turns, ms) => { this.turning = { t0: clock(), ms, turns } },
   })
   private flyers: Flyer[] = []
   private slices: { from: number; size: number; lift: number; frame: THREE.Object3D; parts: THREE.Object3D[] }[] = []
@@ -279,7 +285,7 @@ export class Stage {
   private flash = new THREE.PointLight('#ffb23a', 0, 14)
   private puffs: Puff[] = []
   private view: View | null = null
-  private last = performance.now()
+  private last = clock()
   private shake = 0
   /** 총을 머리로 들어 올리기 시작하는 때 */
   private liftAt = 0
@@ -315,6 +321,8 @@ export class Stage {
     this.retro.resize()
   }
 
+  /** 그 사람이 앉았다 일어났다 하며 놀린다. */
+  teabag(id: number) { const a = this.cast.find((c) => c.id === id); if (a) a.bagAt = clock() }
   /** 심장이 뛸 때마다 화면이 살짝 조인다. */
   thump(n: number) { if (!calm) this.pulse = n }
   /** 지금 총이 머리를 겨누고 있는지. 카드 연출이 끝난 뒤에 든다. */
@@ -349,7 +357,7 @@ export class Stage {
     const step = v.phase === 'fx' ? v.shot!.steps[v.step] : null
     if (step?.id !== 'swap') this.landAll()
     if (before?.phase !== v.phase || before.step !== v.step) {
-      this.since = performance.now()
+      this.since = clock()
       this.acts.clear()
       if (!step) this.acts.dropBullet()
     }
@@ -361,18 +369,18 @@ export class Stage {
       const { weights: w, winner, stop } = v.wheel!
       const sum = w.reduce((a, b) => a + b, 0)
       const at = (w.slice(0, winner).reduce((a, b) => a + b, 0) + w[winner] * stop) / sum
-      this.spin = { from: 0, end: PI - at * PI * 2 + PI * 12, t0: performance.now(), dur: calm ? 1 : v.ms - 500 }
+      this.spin = { from: 0, end: PI - at * PI * 2 + PI * 12, t0: clock(), dur: calm ? 1 : v.ms - 500 }
     } else if (this.spin) {
       // 건너뛰면 멈출 자리로 바로 간다.
       this.wheel.rotation.y = this.spin.end
       this.spin = null
     }
     if (v.phase === 'aim' && before?.phase !== 'aim') {
-      this.liftAt = performance.now() + liftDelay(v.played)
+      this.liftAt = clock() + liftDelay(v.played)
     }
     if (v.phase === 'aim' && v.played && before?.phase !== 'aim') {
       const color = KIND[CARDS[v.played].kind]
-      setTimeout(() => this.view === v && this.burst(this.gun.position, color, 20, 2, 0.09, 1), CARD_IN + 850)
+      later(() => this.view === v && this.burst(this.gun.position, color, 20, 2, 0.09, 1), CARD_IN + 850)
     }
     this.setBadges(v.phase === 'lobby' ? [] : v.effects)
     if (v.phase === 'result') this.fire(v)
@@ -412,7 +420,7 @@ export class Stage {
   }
 
   private setBadges(fx: CardId[]) {
-    const now = performance.now(), old = this.badges
+    const now = clock(), old = this.badges
     this.badges = [...new Set(fx)].map((id) => {
       const n = fx.filter((x) => x === id).length, same = old.find((b) => b.id === id && b.n === n)
       if (same) return same
@@ -464,28 +472,30 @@ export class Stage {
         seat.position.set(Math.sin(angle) * SEAT_R, SEAT_Y, Math.cos(angle) * SEAT_R)
         seat.rotation.y = angle + PI
         this.scene.add(seat)
-        return { id: p.id, seat, model, angle, hp: full, hurtAt: 0, outAt: 0, bubble, shield: false, shieldAt: 0, hearts, sweat, face: 'open', winceTill: 0 }
+        return { id: p.id, seat, model, angle, hp: full, hurtAt: 0, outAt: 0, bubble, shield: false, shieldAt: 0, hearts, sweat, face: 'open', winceTill: 0, pain: '', painAt: 0, bagAt: -1e9 }
       })
     }
     const v = this.view, step = v?.phase === 'fx' ? v.shot!.steps[v.step] : null
-    const at = performance.now() + (step ? IMPACT[step.id] ?? 0 : v?.phase === 'aim' ? IMPACT.beer! : BREAK_AT)
-    const stolen = v?.phase === 'aim' && v.played === 'thief', loseAt = stolen ? performance.now() + STEAL.grab : at
+    const at = clock() + (step ? IMPACT[step.id] ?? 0 : v?.phase === 'aim' ? IMPACT.beer! : BREAK_AT)
+    const stolen = v?.phase === 'aim' && v.played === 'thief', loseAt = stolen ? clock() + STEAL.grab : at
     people.forEach((p, i) => {
       const a = this.cast[i]
       a.id = p.id
       // 보호막은 카드가 사라진 뒤에 생기고, 막을 때는 총알이 닿는 순간에 터진다.
-      if (a.shield && !p.shield) setTimeout(() => this.burst(this.headOf(a), '#bfeaff', 22, 3.2, 0.08, 0.9), loseAt - performance.now())
-      if (a.shield !== !!p.shield) a.shieldAt = p.shield ? performance.now() + (stolen ? STEAL.back : v?.phase === 'aim' ? CARD_OUT : 0) : loseAt
+      if (a.shield && !p.shield) later(() => this.burst(this.headOf(a), '#bfeaff', 22, 3.2, 0.08, 0.9), loseAt - clock())
+      if (a.shield !== !!p.shield) a.shieldAt = p.shield ? clock() + (stolen ? STEAL.back : v?.phase === 'aim' ? CARD_OUT : 0) : loseAt
       // 카드 연출이 끝나기 전에 방아쇠를 당겨도 보호막은 총보다 먼저 둘러져 있어야 한다.
-      if (p.shield && v?.phase === 'pull') a.shieldAt = Math.min(a.shieldAt, performance.now())
+      if (p.shield && v?.phase === 'pull') a.shieldAt = Math.min(a.shieldAt, clock())
       a.shield = !!p.shield
       if (p.hp <= 0 && a.hp > 0) a.outAt = at
       if (p.hp > 0) a.outAt = 0
+      if (v?.phase === 'spin' || v?.phase === 'lobby' || v?.phase === 'over') a.pain = ''
+      else if (p.hp < a.hp && p.hp > 0 && step?.id !== 'swap') { a.pain = painFace(p.hp); a.painAt = at }
       // 맞바꾸는 하트는 날아가서 바뀌므로 여기서 깨뜨리지 않는다.
       if (step?.id !== 'swap') a.hearts.forEach((h, n) => {
         if (n >= p.hp && n < a.hp) h.breakAt = at + (a.hp - 1 - n) * BREAK_GAP
         if (n < p.hp) {
-          if (!h.red.visible) h.bornAt = v?.phase === 'aim' || v?.phase === 'fx' ? at : performance.now()
+          if (!h.red.visible) h.bornAt = v?.phase === 'aim' || v?.phase === 'fx' ? at : clock()
           h.red.visible = true
           h.breakAt = 0
         }
@@ -567,7 +577,7 @@ export class Stage {
 
   /** 두 사람의 하트가 떠올라 서로 자리를 바꾼다. */
   private trade(v: View) {
-    const { from: a, to: b } = v.shot!.steps[v.step], now = performance.now()
+    const { from: a, to: b } = v.shot!.steps[v.step], now = clock()
     this.cast.forEach((c) => c.seat.updateMatrixWorld(true))
     for (const [from, to] of [[a, b], [b, a]]) {
       const mine = this.cast[from].hearts, theirs = this.cast[to].hearts
@@ -586,7 +596,7 @@ export class Stage {
   private land(f: Flyer) {
     this.scene.remove(f.m)
     f.to.red.visible = true
-    f.to.bornAt = performance.now() - 200
+    f.to.bornAt = clock() - 200
   }
   private landAll() {
     this.flyers.forEach((f) => this.land(f))
@@ -635,11 +645,11 @@ export class Stage {
   private setFace(a: Actor, face: string) {
     if (a.face === face) return
     a.face = face
-    a.model.traverse((o) => { if (o.name === 'open' || o.name === 'out' || o.name === 'wince' || o.name === 'terror') o.visible = o.name === face; if (o.name === 'smile') o.visible = face !== 'terror' })
+    a.model.traverse((o) => { if (o.userData.face) o.visible = o.userData.face === face })
   }
 
   private fire(v: View) {
-    const shot = v.shot!, now = performance.now()
+    const shot = v.shot!, now = clock()
     this.kick = 1
     // 소리와 불꽃이 관자놀이에서 나도록 자리를 딱 맞춘다.
     this.gun.position.copy(this.poseAt(this.cast[v.cur], 0))
@@ -658,7 +668,7 @@ export class Stage {
     else this.acts.shoot(v.cur, nose)
   }
   private hurt(i: number) {
-    const a = this.cast[i], now = performance.now()
+    const a = this.cast[i], now = clock()
     a.hurtAt = now
     a.winceTill = now + 1500
     if (!calm) this.shake = Math.max(this.shake, 0.6)
@@ -712,11 +722,11 @@ export class Stage {
   /** 카드를 보여준 뒤 넘기거나 남을 겨누는 카드라서 넓게 비추는 중인지 */
   private gunAway() {
     const v = this.view
-    return !!v && (v.phase === 'pass' || (v.phase === 'aim' && ['wanted', 'toast', 'thief'].includes(v.played ?? '') && performance.now() < this.since + CARD_OUT + 1500)) && performance.now() > this.since + CARD_OUT - 150
+    return !!v && (v.phase === 'pass' || (v.phase === 'aim' && ['wanted', 'toast', 'thief'].includes(v.played ?? '') && clock() < this.since + CARD_OUT + 1500)) && clock() > this.since + CARD_OUT - 150
   }
 
   private frame() {
-    const now = performance.now(), dt = Math.min(0.05, (now - this.last) / 1000), t = now / 1000, v = this.view
+    const now = clock(), dt = Math.min(0.05, (now - this.last) / 1000), t = now / 1000, v = this.view
     this.last = now
     const ease = 1 - Math.exp(-dt * (calm ? 60 : 4.5)), aiming = this.aiming(now)
     this.dread += ((aiming && v!.phase !== 'result' ? 1 : 0) - this.dread) * (1 - Math.exp(-dt * (aiming ? 1.8 : 6)))
@@ -762,6 +772,10 @@ export class Stage {
           m.rotation.z = this.dread * 0.07
           if (v!.phase === 'aim') m.position.x = Math.sin(t * 55) * 0.022 * this.dread
         }
+        // 아플수록 고개를 숙이고 부들부들 떤다.
+        if (a.pain && now >= a.painAt) { const bad = Math.max(1, 4 - a.hp); m.rotation.x = 0.04 * bad; m.position.x += Math.sin(t * 40) * 0.004 * bad }
+        const bag = (now - a.bagAt) / 1800
+        if (bag < 1) m.position.y = -Math.abs(Math.sin(bag * PI * 6)) * 0.5
         if (over) m.position.y = Math.abs(Math.sin(t * 6)) * 0.4
       }
       // 보호막은 두르고 있는 동안 몸을 감싼다.
@@ -769,7 +783,7 @@ export class Stage {
       a.bubble.visible = size > 0.02
       a.bubble.scale.set(size * 0.98, size * 1.32, size * 0.9)
       const scared = this.doomed(i, now)
-      this.setFace(a, now < a.winceTill && a.hp > 0 ? 'wince' : scared ? 'terror' : a.hp <= 0 ? 'out' : 'open')
+      this.setFace(a, now < a.winceTill && a.hp > 0 ? 'wince' : scared ? 'terror' : a.hp <= 0 ? 'out' : a.pain && now >= a.painAt ? a.pain : 'open')
       if (a.face === 'terror' && !calm) {
         // 눈동자가 총 쪽으로 쏠린 채 떨리고, 턱이 덜덜거린다. 도트답게 한 칸씩 끊어서 움직인다.
         const pupils = m.getObjectByName('pupils'), jaw = m.getObjectByName('jaw')

@@ -1,6 +1,7 @@
 // 카드마다 하나씩 있는 3D 연출. 총에 맞은 뒤의 장면(step)과 카드를 쓰는 순간(card)을 보여준다.
 import * as THREE from 'three'
 import type { CardId, Step, StepId } from './engine.ts'
+import { clock } from './clock.ts'
 import { Kit, outline, paint, sealed } from './kit.ts'
 import { sfx } from './sound.ts'
 
@@ -170,7 +171,7 @@ export class Acts {
   private prop(m: THREE.Object3D, delay: number, dur: number, run: Prop['run'], end?: () => void) {
     m.visible = false
     this.h.scene.add(m)
-    this.props.push({ m, t0: performance.now() + delay, dur, run, end })
+    this.props.push({ m, t0: clock() + delay, dur, run, end })
   }
   /** 정해진 때에 한 번 하는 일 */
   private at(ms: number, work: () => void) { this.prop(new THREE.Group(), 0, Math.max(1, ms), () => {}, work) }
@@ -430,7 +431,7 @@ export class Acts {
       m.add(heart)
       this.prop(m, 0, 1700, (k) => {
         this.face(m)
-        flap(m, performance.now())
+        flap(m, clock())
         const go = smooth(part(k, 0.05, 0.36)), back = smooth(part(k, 0.46, 0.88))
         m.position.copy(back ? this.along(b, c, back, 1) : this.along(a, b, go, 0.8))
         heart.visible = k > 0.42
@@ -572,7 +573,7 @@ export class Acts {
       const m = bat()
       this.prop(m, D, 1200, (k) => {
         this.face(m)
-        flap(m, performance.now())
+        flap(m, clock())
         const a = k * PI * 3, r = 1.05 * (1 - part(k, 0.7, 1))
         m.position.copy(h.head(who)).addScaledVector(side(), Math.cos(a) * r).addScaledVector(h.out(who), Math.sin(a) * r * 0.4 - 0.45)
         m.position.y += 0.35 + k * 0.25

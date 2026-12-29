@@ -7,7 +7,9 @@ export const CHAMBERS = 6
 export const CROWD = 5
 export const SUDDEN_TURN = 30
 /** 한 사람이 돌림판에 연달아 걸릴 수 있는 횟수 */
-export const MAX_STREAK = 3
+export const MAX_STREAK = 2
+/** [n, 배속]. 인원수 × n 차례를 넘기면 이 배속으로 빨라진다. */
+export const FAST = [[4, 2], [2, 1.5]]
 /** 방장이 고르는 실탄 수. 0은 사람 수에 맞춰 1~2발로 자동 */
 export const RATES = [0, 1, 2, 3, 4, 5]
 
@@ -63,9 +65,8 @@ export interface Game {
   /** effects와 짝을 이루는, 그 카드를 넣은 사람의 자리 */
   owners: number[]
   hand: CardId[]
-  /** 지금 차례와 직전에 쏜 사람의 자리. 없으면 -1 */
+  /** 지금 차례인 사람의 자리. 없으면 -1 */
   cur: number
-  prev: number
   /** cur가 돌림판에 연달아 걸린 횟수 */
   streak: number
   /** 최근에 쏜 순서. 앞이 가장 최근이고 같은 사람은 한 번만 들어간다. */
@@ -109,10 +110,11 @@ const load = (live: number, rng: Rng) => shuffle(Array.from({ length: CHAMBERS }
 export function newGame(seats: Pick<Player, 'id' | 'name' | 'char' | 'bot'>[], rng: Rng, rate = 0, hp = MAX_HP): Game {
   return {
     players: seats.map(({ id, name, char, bot }) => ({ id, name, char, bot, hp, shield: false, magnet: 0, bonus: false, vampire: false, stats: { lived: 0, taken: 0, pranks: 0, dares: 0, out: 0 } })),
-    chambers: load(rate || (seats.length >= CROWD ? 2 : 1), rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, prev: -1, streak: 0, trail: [], reloaded: false, note: '', turn: 0, again: false, skip: false, insured: false, drawn: null,
+    chambers: load(rate || (seats.length >= CROWD ? 2 : 1), rng), rate, hp, effects: [], owners: [], hand: [], cur: -1, streak: 0, trail: [], reloaded: false, note: '', turn: 0, again: false, skip: false, insured: false, drawn: null,
   }
 }
 export const alive = (g: Game) => g.players.filter((p) => p.hp > 0)
+export const speedOf = (g: Game) => FAST.find(([n]) => g.turn > g.players.length * n)?.[1] ?? 1
 export const liveCount = (g: Game) => g.chambers.filter(Boolean).length
 
 /** 반사탄이 튕겨 갈 사람. 한 사람이 거푸 쏴도 그 앞에 쏜 다른 사람을 찾는다. */
@@ -129,11 +131,10 @@ function loot(g: Game, who: number) {
   return g.players.flatMap((p, i) => (i === who || p.hp <= 0 ? [] : (['shield', 'vampire'] as const).flatMap((k): [number, 'shield' | 'vampire'][] => (p[k] && !me[k] ? [[i, k]] : []))))
 }
 
-/** 돌림판 칸의 크기. 셋 이상 남으면 방금 쏜 사람은 빠지고, 둘이 남아도 연달아 MAX_STREAK번 걸린 사람은 한 번 쉰다. */
-export function weights(g: Game): number[] {
-  const many = alive(g).length > 2
-  return g.players.map((p, i) => (p.hp <= 0 || (many && i === g.prev) || (g.streak >= MAX_STREAK && i === g.cur) ? 0 : p.magnet > 0 ? 3 : 1))
-}
+/** 돌림판 칸의 크기. 살아 있으면 누구나 칸이 있다. */
+export const weights = (g: Game): number[] => g.players.map((p) => (p.hp <= 0 ? 0 : p.magnet > 0 ? 3 : 1))
+/** 이번에 걸리면 안 되는 자리. 칸은 돌림판에 그대로 보인다. 연달아 MAX_STREAK번 걸렸거나, 셋 이상 남았을 때 방금 총을 넘긴 사람이다. */
+const resting = (g: Game) => (g.streak >= MAX_STREAK || (g.skip && alive(g).length > 2) ? g.cur : -1)
 
 /** who가 지금 쓸 수 있는 카드. 써도 아무 일이 없는 것은 뺀다. */
 function usable(g: Game, who: number) {
@@ -154,10 +155,10 @@ function usable(g: Game, who: number) {
 
 /** 돌림판을 돌려 다음 사람을 정하고 카드를 나눠 준다. */
 export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
-  const w = weights(g)
-  let r = rng() * w.reduce((a, b) => a + b, 0)
-  let winner = w.findIndex((x) => (r -= x) < 0)
-  if (winner < 0) winner = w.findLastIndex((x) => x > 0)
+  const w = weights(g), rest = resting(g), odds = w.map((x, i) => (i === rest ? 0 : x))
+  let r = rng() * odds.reduce((a, b) => a + b, 0)
+  let winner = odds.findIndex((x) => (r -= x) < 0)
+  if (winner < 0) winner = odds.findLastIndex((x) => x > 0)
   g.turn++
   g.again = g.skip = g.insured = false
   g.drawn = null
@@ -185,7 +186,6 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
     const blanks = g.chambers.flatMap((live, i) => (live ? [] : [i]))
     if (blanks.length) g.chambers[pick(blanks, rng)] = true
   }
-  const pass = () => { g.skip = true; g.prev = g.cur } // 넘긴 사람이 바로 다시 걸리지 않게 한다.
   if (id === 'random') {
     // 또 뽑기가 나오면 끝이 없으므로 뽑는 카드는 뺀다.
     const got = pick(usable(g, g.cur).filter((x) => x !== 'random' && x !== 'coin'), rng)
@@ -194,7 +194,7 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
     g.drawn = got
   } else if (id === 'coin') {
     g.drawn = rng() < 0.5 ? 'heads' : 'tails'
-    if (g.drawn === 'heads') { pass(); g.note = `앞면! ${g.players[g.cur].name}, 쏘지 않고 넘겼다` }
+    if (g.drawn === 'heads') { g.skip = true; g.note = `앞면! ${g.players[g.cur].name}, 쏘지 않고 넘겼다` }
     else { addLive(); g.note = '뒷면! 실탄 1발 추가' }
   } else if (id === 'insure') {
     g.insured = true
@@ -229,7 +229,7 @@ export function play(g: Game, index: number, rng: Rng): CardId | null {
     p.magnet = 3
     g.note = `${p.name} 지명수배! 돌림판 칸이 커진다`
   } else if (id === 'pass') {
-    pass()
+    g.skip = true
     g.note = `${g.players[g.cur].name}, 쏘지 않고 넘겼다!`
   } else if (id === 'respin') {
     g.chambers = load(Math.max(1, liveCount(g)), rng)
@@ -257,7 +257,6 @@ export function fire(g: Game, rng: Rng): Shot {
       shot.steps.push({ id: 'insure', from: shooter, to: shooter, n: 0, text: '안 터졌다! 보험료로 체력 −1', after: snap(g) })
     }
     if (g.effects.length) shot.lines.push(`효과 ${g.effects.length}개가 총에 그대로 남았다`)
-    g.prev = shooter
     g.trail = [shooter, ...g.trail.filter((i) => i !== shooter)]
     return shot
   }
@@ -331,7 +330,6 @@ export function fire(g: Game, rng: Rng): Shot {
   g.players.forEach((p) => { if (!p.hp && !p.stats.out) p.stats.out = g.turn })
   g.effects = []
   g.owners = []
-  g.prev = shooter
   g.trail = [shooter, ...g.trail.filter((i) => i !== shooter)]
   return shot
 }

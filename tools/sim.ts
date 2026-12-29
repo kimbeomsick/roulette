@@ -1,12 +1,12 @@
 // 봇끼리 수천 판을 돌려 규칙이 깨지지 않는지, 한 판이 얼마나 걸리는지 본다.
 import assert from 'node:assert/strict'
-import { CARDS, RATES, alive, awards, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, play, retry, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
+import { CARDS, RATES, alive, awards, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, play, retry, speedOf, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
 const rng = Math.random
 const SEC = Number(process.argv[2] ?? 13) // 사람 기준 한 차례에 걸리는 초
 
 const seat = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, name: 'P' + i, char: i, bot: true }))
 // 정해진 상황
-const rig = (effects: CardId[], hit = true): Game => Object.assign(newGame(seat(3), rng), { effects, chambers: [hit, false], owners: effects.map(() => 2), cur: 0, prev: 1, trail: [1] })
+const rig = (effects: CardId[], hit = true): Game => Object.assign(newGame(seat(3), rng), { effects, chambers: [hit, false], owners: effects.map(() => 2), cur: 0, trail: [1] })
 let g = rig(['power']); fire(g, rng); assert.equal(g.players[0].hp, 1); assert.equal(g.effects.length, 0); assert.equal(g.chambers.length, 1); spin(g, rng); assert(g.reloaded); assert.equal(g.chambers.length, 6)
 g = rig(['power', 'magnet'], false); fire(g, rng); assert.deepEqual(g.effects, ['power', 'magnet']); assert.equal(g.players[0].hp, 3)
 g = rig(['soft']); fire(g, rng); assert.equal(g.players[0].hp, 3)
@@ -29,7 +29,7 @@ g = rig([]); g.players[0].hp = 1; g.players[1].hp = 0; use(g, 'toast'); assert.d
 // 소매치기는 내가 안 가진 것만, 살아 있는 사람에게서 훔친다
 g = rig([]); g.players[1].shield = true; use(g, 'thief'); assert(g.players[0].shield && !g.players[1].shield)
 g = rig([]); g.players[0].shield = g.players[1].shield = g.players[2].vampire = true; use(g, 'thief'); assert(g.players[0].vampire && !g.players[2].vampire && g.players[1].shield)
-for (let k = 0; k < 300; k++) { g = rig([]); g.players[1].hp = 2; g.prev = -1; spin(g, rng); assert(!g.hand.includes('thief')); if (g.cur !== 1) assert(!g.hand.includes('toast')) }
+for (let k = 0; k < 300; k++) { g = rig([]); g.players[1].hp = 2; spin(g, rng); assert(!g.hand.includes('thief')); if (g.cur !== 1) assert(!g.hand.includes('toast')) }
 // 걸린 효과는 정해진 순서대로 한 장면씩 나오고, 마지막 장면의 상태가 실제 결과와 같다
 g = rig(['magnet', 'swap', 'buddy', 'shard', 'soft', 'power', 'power', 'reflect']); { const s = fire(g, rng); assert.deepEqual(s.steps.map((x) => x.id), ['reflect', 'power', 'soft', 'hit', 'shard', 'buddy', 'swap', 'magnet']); assert.deepEqual(s.steps.map((x) => x.n).slice(0, 4), [1, 3, 2, 2]); assert.deepEqual(s.steps.at(-1)!.after.map((p) => p.hp), g.players.map((p) => p.hp)) }
 // 동전: 앞면이면 넘어가고, 뒷면이면 실탄이 1발 는다
@@ -56,7 +56,7 @@ g = rig([]); use(g, 'vampire'); assert(g.players[0].vampire); assert.equal(g.eff
 g = rig([]); g.players[2].vampire = g.players[1].vampire = true; g.players[2].hp = 1; fire(g, rng); assert.equal(g.players[2].hp, 2); assert(!g.players[2].vampire && g.players[1].vampire)
 g = rig(['buddy']); g.players[1].hp = 2; fire(g, rng); assert.equal(g.players[2].hp, 2); assert.equal(g.players[1].hp, 2)
 g = rig([]); g.players[1].hp = 2; use(g, 'wanted'); assert.equal(g.players[2].magnet, 3)
-g = rig([]); use(g, 'pass'); assert.equal(g.chambers.length, 2); assert.equal(spin(g, rng).weights[0], 0)
+g = rig([]); use(g, 'pass'); assert.equal(g.chambers.length, 2); { const r = spin(g, rng); assert(r.weights[0] > 0 && r.winner !== 0) }
 
 // 한 번 더 당기기: 살면 다음에 4장, 반사탄은 앞서 쏜 다른 사람에게 가고, 차례마다 한 번뿐
 g = Object.assign(rig(['reflect'], false), { chambers: [false, true, false] }); let s = fire(g, rng); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(s.hit); assert.equal(g.players[0].hp, 3); assert.equal(g.players[1].hp, 2); assert.equal(g.players[0].bonus, false)
@@ -64,11 +64,16 @@ g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fi
 g.players[1].hp = g.players[2].hp = 0; spin(g, rng); assert.equal(g.hand.length, 4); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, true] }); assert(!canRetry(g, fire(g, rng)))
 
-// 둘이 남고 한쪽에 자석이 붙어도 연달아 3번까지만 걸린다
-{
-  const g = newGame(seat(2), rng)
+// 인원수의 2배를 넘기면 빨라지고, 4배를 넘기면 더 빨라진다
+g = newGame(seat(4), rng); for (const [turn, speed] of [[8, 1], [9, 1.5], [16, 1.5], [17, 2]]) { g.turn = turn; assert.equal(speedOf(g), speed) }
+/** n명이 t차례를 하는 데 걸리는 시간 */
+const mins = (n: number, t: number) => { const g = newGame(seat(n), rng); let s = 0; for (g.turn = 1; g.turn <= t; g.turn++) s += SEC / speedOf(g); return `${(s / 60).toFixed(1)}분` }
+
+// 연달아 2번까지는 걸리고 3번은 안 걸린다. 걸리지 않을 때도 살아 있는 사람의 칸은 돌림판에 그대로 있다
+for (const n of [2, 3, 8]) {
+  const g = newGame(seat(n), rng)
   let run = 0, last = -1, top = 0
-  for (let k = 0; k < 5000; k++) { g.players[0].magnet = 3; const { winner } = spin(g, rng); run = winner === last ? run + 1 : 1; last = winner; top = Math.max(top, run) }
+  for (let k = 0; k < 5000; k++) { g.players[0].magnet = 3; const { winner, weights } = spin(g, rng); assert(weights.every((w) => w > 0)); run = winner === last ? run + 1 : 1; last = winner; top = Math.max(top, run) }
   assert.equal(top, MAX_STREAK)
 }
 
@@ -102,7 +107,7 @@ for (const n of [2, 3, 4, 5, 6, 7, 8]) {
     turns.push(g.turn); firstOut.push(out); if (alive(g).length) wins[g.players.findIndex((p) => p.hp > 0)]++; else draws++
   }
   turns.sort((a, b) => a - b)
-  const q = (x: number) => { const t = turns[Math.floor(x * turns.length)]; return `${t}차례 ${(t * SEC / 60).toFixed(1)}분` }
+  const q = (x: number) => { const t = turns[Math.floor(x * turns.length)]; return `${t}차례 ${mins(n, t)}` }
   console.log(`${n}명 | 짧은 판 ${q(0.1)} | 보통 ${q(0.5)} | 긴 판 ${q(0.9)} | 첫 탈락 평균 ${(firstOut.reduce((a, b) => a + b) / 4000).toFixed(0)}차례 | 승률 ${(Math.min(...wins) / 40).toFixed(0)}~${(Math.max(...wins) / 40).toFixed(0)}% | 무승부 ${(draws / 40).toFixed(1)}%`)
 }
 assert.equal(newGame(seat(4), rng, 2, 5).players[0].hp, 5)
@@ -121,7 +126,7 @@ for (const rate of RATES.slice(1)) {
       }
       return g.turn
     }).sort((a, b) => a - b)[500]
-    return `${n}명 ${turns}차례 ${(turns * SEC / 60).toFixed(1)}분`
+    return `${n}명 ${turns}차례 ${mins(n, turns)}`
   })
   console.log(`실탄 ${rate}/6 | 보통 ${mid.join(' | ')}`)
 }

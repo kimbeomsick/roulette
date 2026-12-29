@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { DOTS, dots } from './dots.ts'
+import { DOTS, FACES, dots } from './dots.ts'
 import { clay, grim, type Grain } from './surface.ts'
 
 const INK = '#14101c'
@@ -107,7 +107,7 @@ export class Kit {
     for (const x of [-1, 1]) this.ball(color, [x * 0.6, 0.86, 0.62], 0.15)
   }
   head(color = '#f3c39b') { this.ball(color, [0, 1.42, 0], 0.5) }
-  private face: { x: number; y: number; z: number; px: number } | null = null
+  private face: { x: number; y: number; z: number; px: number; color: string } | null = null
   /** 도트 그림을 얼굴에 붙인다. */
   pixel(name: keyof typeof DOTS, p: V3, px: number, color?: string, flip = false, turn = 0) {
     const m = dots(name, px, color, flip)
@@ -116,49 +116,66 @@ export class Kit {
     this.group.add(m)
     return m
   }
-  /** 평소엔 동그란 눈, 총에 맞을 때는 > <, 탈락하면 X. 안경처럼 눈을 가리는 게 있으면 mark에 그 위에 그릴 색을 준다. */
-  eyes(x: number, y: number, z: number, r = 0.075, color = INK, mark = '') {
+  /** 평소의 동그란 눈. 다른 표정은 faces가 같은 자리에 만든다. */
+  eyes(x: number, y: number, z: number, r = 0.075, color = INK) {
     // 픽셀 크기는 얼굴마다 하나로 맞춘다. 두 눈 사이가 넓은 얼굴일수록 크다.
-    const px = x * 0.19, front = z + (mark ? 0.12 : 0.05), home = this.group
-    this.face = { x, y, z: front, px }
-    for (const name of ['open', 'out', 'wince'] as const) {
-      this.group = new THREE.Group()
-      this.group.name = name
-      this.group.visible = name === 'open'
-      for (const s of [-1, 1]) this.pixel(name, [s * x, y, name === 'open' ? z + r * 0.5 : front], name === 'open' ? Math.max(px * 0.85, r * 0.4) : px, name === 'open' ? color : mark || color, name === 'wince' && s > 0, s * 0.2)
-      home.add(this.group)
-    }
+    const px = x * 0.19
+    this.face = { x, y, z: z + 0.05, px, color }
+    this.base(() => { for (const s of [-1, 1]) this.pixel('open', [s * x, y, z + r * 0.5], Math.max(px * 0.85, r * 0.4), color, false, s * 0.2) })
+  }
+  /** 평소 얼굴에만 있는 것. 콧수염, 안경, 이빨처럼 다른 표정의 눈과 입을 뚫고 나오는 부품을 여기서 만든다. */
+  base(work: () => void) { this.part('open', work) }
+  private part(face: string, work: () => void) {
+    const home = this.group
+    this.group = new THREE.Group()
+    this.group.userData.face = face
+    this.group.visible = face === 'open'
+    home.add(this.group)
+    work()
     this.group = home
   }
   mouth(y: number, z: number, w = 0.13, up = true) { this.lips(up ? 'smile' : 'frown', [0, y - w * 0.6 * (up ? 1 : -1), z + 0.02], (w * 2) / 8) }
-  /** 평소의 입. 겁에 질리면 비명 지르는 입으로 바뀐다. */
-  lips(name: keyof typeof DOTS, p: V3, px: number) { this.pixel(name, p, px).name = 'smile' }
-  /** 겁에 질린 얼굴. 얼굴을 다 만든 뒤에 불러야 입을 붙일 자리를 찾는다. */
-  terror() {
+  lips(name: keyof typeof DOTS, p: V3, px: number) { this.base(() => this.pixel(name, p, px)) }
+  /** 평소가 아닌 표정을 모두 만든다. 얼굴을 다 만든 뒤에 불러야 붙일 자리를 찾는다. */
+  faces() {
     if (!this.face) return
-    const { x, y, z, px } = this.face, home = this.group, all = new THREE.Group(), pupils = new THREE.Group(), jaw = new THREE.Group()
-    const my = y - px * 9.6
-    // 앞에서 똑바로 봤을 때 입이 놓일 표면
-    home.updateMatrixWorld(true)
-    const hit = new THREE.Raycaster(new THREE.Vector3(0, my, 5), new THREE.Vector3(0, 0, -1)).intersectObject(home, true).find((h) => h.object.name !== 'smile')
-    for (const s of [-1, 1]) {
-      this.group = all
-      this.pixel('stare', [s * x, y, z], px, undefined, s > 0, s * 0.2)
-      this.pixel('brow', [s * x, y + px * 6.4, z + px], px, undefined, s > 0, s * 0.2)
-      this.group = pupils
-      this.pixel('pupil', [s * x, y, z + px * 0.9], px, undefined, false, s * 0.2)
+    const { x, y, z, px, color } = this.face
+    this.group.updateMatrixWorld(true)
+    const solid: THREE.Object3D[] = this.group.children.filter((o) => !o.userData.face), ray = new THREE.Raycaster()
+    /** 앞에서 똑바로 봤을 때 그 자리의 표면 */
+    const front = (px: number, py: number) => { ray.set(new THREE.Vector3(px, py, 5), new THREE.Vector3(0, 0, -1)); return ray.intersectObjects(solid, true)[0]?.point.z ?? -1 }
+    /** 입이 턱이나 목걸이에 파묻히지 않도록 입 넓이에서 가장 튀어나온 곳에 맞춘다. */
+    const lay = (name: keyof typeof DOTS, top: number): V3 => {
+      const h = DOTS[name].length * px, spots = [0, 0.25, 0.5, 0.75, 1].flatMap((k) => [-3, 0, 3].map((n) => front(n * px, top - h * k)))
+      return [0, top - h / 2, Math.max(z - 0.12, ...spots) + px * 0.6]
     }
-    this.group = jaw
-    this.pixel('scream', [0, 0, 0], px)
-    this.group = home
-    all.name = 'terror'
-    pupils.name = 'pupils'
-    pupils.userData.px = px
-    jaw.name = 'jaw'
-    jaw.position.set(0, my, Math.max(z - 0.12, (hit?.point.z ?? z) + px * 0.5))
-    all.visible = false
-    all.add(pupils, jaw)
-    home.add(all)
+    for (const [face, [left, right, mouth]] of Object.entries(FACES)) this.part(face, () => {
+      for (const [s, eye] of [[-1, left], [1, right]] as const) {
+        // 눈물이 흐르는 그림은 눈이 제자리에 오게 내려 붙인다.
+        const drop = eye === 'sob' ? 2 : eye === 'wet' ? 1 : 0
+        this.pixel(eye, [s * x, y - drop * px, z], px, color, s > 0, s * 0.2)
+      }
+      this.pixel(mouth, lay(mouth, y - px * 5.5), px)
+    })
+    this.part('terror', () => {
+      const all = this.group, pupils = new THREE.Group(), jaw = new THREE.Group()
+      // 모자챙에 걸리는 얼굴은 눈썹을 뺀다.
+      const brim = [4.5, 6.4, 8.5].some((n) => front(x, y + px * n) > z)
+      for (const s of [-1, 1]) {
+        this.group = all
+        this.pixel('stare', [s * x, y, z], px, undefined, s > 0, s * 0.2)
+        if (!brim) this.pixel('brow', [s * x, y + px * 6.4, z + px], px, undefined, s > 0, s * 0.2)
+        this.group = pupils
+        this.pixel('pupil', [s * x, y, z + px * 0.9], px, undefined, false, s * 0.2)
+      }
+      this.group = jaw
+      this.pixel('scream', [0, 0, 0], px)
+      pupils.name = 'pupils'
+      pupils.userData.px = px
+      jaw.name = 'jaw'
+      jaw.position.set(...lay('scream', y - px * 4.6))
+      all.add(pupils, jaw)
+    })
   }
   dash(p: V3, w: number, rot = 0, color = INK) {
     this.plain(() => this.box(color, p, [w, 0.055, 0.055], [0, 0, rot]))
