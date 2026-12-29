@@ -9,6 +9,8 @@ import { music, setMusic, sfx, sound, toggleMusic, toggleSound } from './sound.t
 import { Stage, mapShots, portrait } from './stage.ts'
 import { THEMES } from './themes.ts'
 
+/** 빌드한 시각. vite.config.js가 채운다. */
+declare const __BUILT__: string
 const app = document.getElementById('app')!
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const $ = (q: string) => app.querySelector<HTMLElement>(q)
@@ -53,7 +55,7 @@ function home() {
   document.body.dataset.phase = 'home'
   tension(null)
   stage.idle()
-  app.innerHTML = `<main class="home"><h1>돌려돌려 <em>룰렛</em></h1><div class="menu">${MENUS[menu]()}</div><p class="note" role="status">${esc(note)}</p></main>`
+  app.innerHTML = `<main class="home"><h1>돌려돌려 <em>룰렛</em></h1><div class="menu">${MENUS[menu]()}</div><p class="note" role="status">${esc(note)}</p><p class="built">최신 업데이트 ${__BUILT__}</p></main>`
 }
 function go(to: typeof menu) {
   menu = to
