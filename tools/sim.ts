@@ -1,6 +1,6 @@
 // 봇끼리 수천 판을 돌려 규칙이 깨지지 않는지, 한 판이 얼마나 걸리는지 본다.
 import assert from 'node:assert/strict'
-import { CARDS, RATES, alive, awards, botAim, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, nextSeat, play, retry, speedOf, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
+import { CARDS, RATES, alive, awards, botAim, botPick, botRetry, canRetry, damageOf, fire, liveCount, newGame, nextSeat, play, retry, sides, speedOf, spin, MAX_HP, MAX_STREAK, type CardId, type Game } from '../src/engine.ts'
 const rng = Math.random
 const SEC = Number(process.argv[2] ?? 13) // 사람 기준 한 차례에 걸리는 초
 
@@ -66,9 +66,9 @@ g = rig(['buddy']); g.players[1].hp = 2; fire(g, rng); assert.equal(g.players[2]
 g = rig([]); g.players[1].hp = 2; use(g, 'wanted'); assert.equal(g.players[2].magnet, 3)
 g = rig([]); use(g, 'pass'); assert.equal(g.chambers.length, 2); { const r = spin(g, rng); assert(r.weights[0] > 0 && r.winner !== 0) }
 
-// 한 번 더 당기기: 살면 다음에 4장, 반사탄은 다른 사람에게 가고, 터질 때까지 계속 당길 수 있다
+// 한 번 더 당기기: 살면 다음에 4장, 반사탄은 다른 사람에게 가고, 한 차례에 두 번까지다
 g = Object.assign(rig(['reflect'], false), { chambers: [false, true, false] }); let s = fire(g, rng); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(s.hit); bounced(g); assert.equal(g.players[0].bonus, false)
-g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fire(g, rng); retry(g); s = fire(g, rng); assert(g.players[0].bonus); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(canRetry(g, s) && !s.hit); assert.deepEqual(g.chambers, [true]); retry(g); s = fire(g, rng); assert(s.hit && !canRetry(g, s)); assert.equal(g.players[0].stats.dares, 2)
+g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fire(g, rng); retry(g); s = fire(g, rng); assert(g.players[0].bonus); assert(!canRetry(g, s)); assert.equal(g.players[0].stats.dares, 1)
 g.players[1].hp = g.players[2].hp = 0; spin(g, rng); assert.equal(g.hand.length, 4); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, true] }); s = fire(g, rng); assert(canRetry(g, s)); retry(g); assert(fire(g, rng).hit)
 
@@ -117,16 +117,20 @@ g = rig([], false); g.players[0].shield = true; fire(g, rng, 1); assert.equal(g.
 g = rig([]); g.players[1].hp = 0; assert.equal(nextSeat(g), 2)
 { const hits = new Set<number>(); for (let k = 0; k < 200; k++) { g = rig(['reflect']); s = fire(g, rng, 1); assert.equal(g.players[1].hp, 3); hits.add(s.steps[0].to) } assert.deepEqual([...hits].sort(), [0, 2]) }
 g = rig([]); use(g, 'insure'); fire(g, rng, 1); assert.deepEqual(g.players.map((p) => p.hp), [3, 2, 3])
+// 옆 사람은 왼쪽과 오른쪽 모두 되고, 탈락한 사람은 건너뛰고, 둘만 남으면 한 명이다. 한 번 더 당길 때도 옆 사람을 쏠 수 있다
+{ const t = Object.assign(newGame(seat(5), rng), { cur: 0 }); assert.deepEqual(sides(t), [4, 1]); t.players[4].hp = 0; assert.deepEqual(sides(t), [3, 1]); t.players[1].hp = t.players[2].hp = 0; assert.deepEqual(sides(t), [3]) }
+g = Object.assign(rig([], false), { chambers: [false, true] }); s = fire(g, rng); retry(g); s = fire(g, rng, 2); assert.deepEqual(g.players.map((p) => p.hp), [3, 3, 2]); assert(!canRetry(g, s) && !g.players[0].bonus)
 // 투시경은 다음 총알을 맞게 알려 주고, 쏘거나 차례가 바뀌면 지워진다. 뻔할 때는 나오지 않는다
-for (const live of [true, false]) { g = rig([], live); g.chambers[1] = !live; use(g, 'peek'); assert.equal(g.peek, live ? 'live' : 'blank'); assert.equal(botAim(g, rng), live); assert.equal(fire(g, rng).hit, live); assert.equal(g.peek, null) }
+for (const live of [true, false]) { g = rig([], live); g.chambers[1] = !live; use(g, 'peek'); assert.equal(g.peek, live ? 'live' : 'blank'); assert.equal(botAim(g, rng) !== g.cur, live); assert.equal(fire(g, rng).hit, live); assert.equal(g.peek, null) }
 for (let k = 0; k < 300; k++) { g = Object.assign(rig([]), { chambers: [true, true] }); spin(g, rng); assert(!g.hand.includes('peek')) }
 
 /** 한 차례를 끝까지. 더 당기는 것까지 포함한다. */
 let shots = 0, others = 0
 function shoot(g: Game) {
-  const pull = () => { const other = botAim(g, rng); shots++; if (other) others++; return fire(g, rng, other ? nextSeat(g) : g.cur) }
-  let s = pull()
+  const pull = () => { const at = botAim(g, rng); shots++; pulls++; if (at !== g.cur) others++; return fire(g, rng, at) }
+  let pulls = 0, s = pull()
   while (canRetry(g, s) && botRetry(g, rng)) { retry(g); s = pull() }
+  assert(pulls <= 2)
 }
 for (const mode of ['wheel', 'order'] as const) for (const n of [2, 3, 4, 5, 6, 7, 8]) {
   const turns: number[] = [], firstOut: number[] = [], wins = Array(n).fill(0)

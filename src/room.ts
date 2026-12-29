@@ -1,5 +1,5 @@
 // 방장이 돌리는 진행 담당. 규칙(engine)과 시간을 맞추고, 바뀔 때마다 모두에게 화면 정보(View)를 보낸다.
-import { HPS, MAX_HP, MODES, RATES, alive, botAim, botPick, botRetry, canRetry, fire, liveCount, newGame, nextSeat, play, retry, speedOf, spin, type CardId, type Game, type Mode, type Player, type Shot, type StepId } from './engine.ts'
+import { HPS, MAX_HP, MODES, RATES, alive, botAim, botPick, botRetry, canRetry, fire, liveCount, newGame, play, retry, sides, speedOf, spin, type CardId, type Game, type Mode, type Player, type Shot, type StepId } from './engine.ts'
 import { later, setSpeed } from './clock.ts'
 import { GUNS } from './gun.ts'
 import { MAX_PLAYERS, net, send, sendTo, type Msg } from './net.ts'
@@ -50,7 +50,7 @@ let theme = 0, gun = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
 let seats: Seat[] = []
 let g: Game | null = null
 let step = -1
-/** 옆 사람을 겨눴으면 그 자리 */
+/** 방아쇠를 당길 때 겨눈 자리 */
 let mark: number | null = null
 /** 동전이나 랜덤카드를 뽑기 전의 게임. 뽑는 동안 이걸 보여줘서 결과가 미리 새지 않는다. */
 let frozen: Game | null = null
@@ -137,12 +137,12 @@ function ready() {
 function aim() {
   // 고른 카드를 크게 보여주는 동안은 시간을 더 준다.
   const bot = g!.players[g!.cur].bot
-  go('aim', (bot ? BOT.aim : TIME.aim) + (played ? TIME.show : 0), () => pull(bot && botAim(g!, Math.random)))
+  go('aim', (bot ? BOT.aim : TIME.aim) + (played ? TIME.show : 0), () => pull(bot ? botAim(g!, Math.random) : g!.cur))
 }
 /** 방아쇠를 당기는 순간. 모든 소리가 멎고, 잠깐 뒤에 결과가 나온다. 옆 사람을 쏘면 총이 건너갈 시간을 준다. */
-function pull(other: boolean) {
-  mark = other ? nextSeat(g!) : null
-  go('pull', other ? TIME.point : TIME.pull, shoot)
+function pull(at: number) {
+  mark = at
+  go('pull', at !== g!.cur ? TIME.point : TIME.pull, shoot)
 }
 function shoot() {
   shot = fire(g!, Math.random, mark ?? g!.cur)
@@ -237,7 +237,7 @@ export function act(id: number, m: Msg) {
     push()
   } else if (m.t === 'skip' && phase === 'spin' && g?.players.some((p) => p.id === id)) choose()
   else if (m.t === 'card' && phase === 'choose' && mine) load(Number(m.i))
-  else if (m.t === 'fire' && phase === 'aim' && mine) pull(!!m.other)
+  else if (m.t === 'fire' && phase === 'aim' && mine) pull(sides(g!).find((i) => i === m.at) ?? g!.cur)
   else if (m.t === 'more' && phase === 'more' && mine) m.y ? dare() : nextSpin()
   else if (m.t === 'again' && phase === 'over' && host) {
     g = null

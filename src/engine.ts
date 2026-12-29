@@ -163,13 +163,16 @@ function usable(g: Game, who: number) {
   })
 }
 
-/** 바로 옆자리. 탈락한 사람은 건너뛴다. 쏠 수 있는 옆 사람이고, 순서대로일 때는 다음 차례인 사람이다. */
-export function nextSeat(g: Pick<Game, 'cur' | 'dir'> & { players: Pick<Player, 'hp'>[] }) {
+type Table = Pick<Game, 'cur' | 'dir'> & { players: Pick<Player, 'hp'>[] }
+/** dir 방향의 바로 옆자리. 탈락한 사람은 건너뛴다. 순서대로일 때는 다음 차례인 사람이다. */
+export function nextSeat(g: Table, dir = g.dir) {
   const n = g.players.length
   let i = g.cur
-  do i = (i + g.dir + n) % n; while (g.players[i].hp <= 0 && i !== g.cur)
+  do i = (i + dir + n) % n; while (g.players[i].hp <= 0 && i !== g.cur)
   return i
 }
+/** 쏠 수 있는 옆 사람 [왼쪽, 오른쪽]. 둘만 남으면 한 명이다. */
+export const sides = (g: Table) => [...new Set([nextSeat(g, -1), nextSeat(g, 1)])]
 
 /** 다음 사람을 정하고 카드를 나눠 준다. 순서대로라도 첫 차례는 무작위다. */
 export function spin(g: Game, rng: Rng): { weights: number[]; winner: number } {
@@ -369,8 +372,8 @@ export function fire(g: Game, rng: Rng, at = g.cur): Shot {
   return shot
 }
 
-/** 방금 살아남은 사람이 한 번 더 당길 수 있는지. 터질 때까지 몇 번이든 되고, 남은 게 전부 실탄이어도 된다. 옆 사람을 쐈으면 안 된다. */
-export const canRetry = (g: Game, shot: Shot) => !shot.hit && shot.to === g.cur && g.chambers.length > 0
+/** 방금 살아남은 사람이 한 번 더 당길 수 있는지. 옆 사람 쏘기까지 합쳐 한 차례에 두 번까지다. 남은 게 전부 실탄이어도 되고, 옆 사람을 쐈으면 안 된다. */
+export const canRetry = (g: Game, shot: Shot) => !shot.hit && !g.again && shot.to === g.cur && g.chambers.length > 0
 /** 한 번 더 당긴다. */
 export function retry(g: Game) { g.again = true }
 export function botRetry(g: Game, rng: Rng) {
@@ -380,8 +383,12 @@ export function botRetry(g: Game, rng: Rng) {
   return rng() < (risk <= 0.25 ? 0.4 : risk <= 0.4 ? 0.12 : 0) * (g.players[g.cur].hp > 1 ? 1 : 0.3)
 }
 
-/** 봇이 옆 사람을 쏠지. 내가 맞을 때와 빗나가서 벌을 받을 때 중 덜 아플 것 같은 쪽을 고른다. */
+/** 봇이 겨눌 자리. 내가 맞을 때와 빗나가서 벌을 받을 때 중 덜 아플 것 같은 쪽을 고르고, 옆 사람은 보호막이 없고 체력이 적은 쪽을 쏜다. */
 export function botAim(g: Game, rng: Rng) {
+  const hard = (i: number) => g.players[i].hp + (g.players[i].shield ? 10 : 0)
+  return botDares(g, rng) ? shuffle(sides(g), rng).sort((a, b) => hard(a) - hard(b))[0] : g.cur
+}
+function botDares(g: Game, rng: Rng) {
   const [low, high] = damageOf(g.effects), hurt = g.insured ? 0 : (low + high) / 2
   if (g.peek) return g.peek === 'live' && hurt > 0
   const risk = liveCount(g) / g.chambers.length
