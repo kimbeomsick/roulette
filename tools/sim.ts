@@ -66,9 +66,9 @@ g = rig(['buddy']); g.players[1].hp = 2; fire(g, rng); assert.equal(g.players[2]
 g = rig([]); g.players[1].hp = 2; use(g, 'wanted'); assert.equal(g.players[2].magnet, 3)
 g = rig([]); use(g, 'pass'); assert.equal(g.chambers.length, 2); { const r = spin(g, rng); assert(r.weights[0] > 0 && r.winner !== 0) }
 
-// 한 번 더 당기기: 살면 다음에 4장, 반사탄은 다른 사람에게 가고, 차례마다 한 번뿐
+// 한 번 더 당기기: 살면 다음에 4장, 반사탄은 다른 사람에게 가고, 터질 때까지 계속 당길 수 있다
 g = Object.assign(rig(['reflect'], false), { chambers: [false, true, false] }); let s = fire(g, rng); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(s.hit); bounced(g); assert.equal(g.players[0].bonus, false)
-g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fire(g, rng); retry(g); s = fire(g, rng); assert(g.players[0].bonus); assert(!canRetry(g, s))
+g = Object.assign(rig([], false), { chambers: [false, false, false, true] }); fire(g, rng); retry(g); s = fire(g, rng); assert(g.players[0].bonus); assert(canRetry(g, s)); retry(g); s = fire(g, rng); assert(canRetry(g, s) && !s.hit); assert.deepEqual(g.chambers, [true]); retry(g); s = fire(g, rng); assert(s.hit && !canRetry(g, s)); assert.equal(g.players[0].stats.dares, 2)
 g.players[1].hp = g.players[2].hp = 0; spin(g, rng); assert.equal(g.hand.length, 4); assert.equal(g.players[0].bonus, false)
 g = Object.assign(rig([], false), { chambers: [false, true] }); s = fire(g, rng); assert(canRetry(g, s) && !botRetry(g, rng)); retry(g); assert(fire(g, rng).hit)
 
@@ -109,12 +109,10 @@ for (const [n, rate, want] of [[4, 0, 1], [6, 0, 2], [6, 3, 3]]) {
   assert(!seen.wheel.has('reverse') && seen.wheel.has('magnet') && seen.wheel.has('wanted'))
 }
 
-/** 한 차례를 끝까지. 한 번 더 당기는 것까지 포함한다. */
+/** 한 차례를 끝까지. 더 당기는 것까지 포함한다. */
 function shoot(g: Game) {
-  const s = fire(g, rng)
-  if (!canRetry(g, s) || !botRetry(g, rng)) return s
-  retry(g)
-  return fire(g, rng)
+  let s = fire(g, rng)
+  while (canRetry(g, s) && botRetry(g, rng)) { retry(g); s = fire(g, rng) }
 }
 for (const mode of ['wheel', 'order'] as const) for (const n of [2, 3, 4, 5, 6, 7, 8]) {
   const turns: number[] = [], firstOut: number[] = [], wins = Array(n).fill(0)

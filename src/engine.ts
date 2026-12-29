@@ -348,8 +348,8 @@ export function fire(g: Game, rng: Rng): Shot {
   return shot
 }
 
-/** 방금 살아남은 사람이 한 번 더 당길 수 있는지. 남은 게 전부 실탄이어도 당길 수 있다. */
-export const canRetry = (g: Game, shot: Shot) => !shot.hit && !g.again && g.chambers.length > 0
+/** 방금 살아남은 사람이 한 번 더 당길 수 있는지. 터질 때까지 몇 번이든 되고, 남은 게 전부 실탄이어도 된다. */
+export const canRetry = (g: Game, shot: Shot) => !shot.hit && g.chambers.length > 0
 /** 한 번 더 당긴다. */
 export function retry(g: Game) { g.again = true }
 export function botRetry(g: Game, rng: Rng) {
