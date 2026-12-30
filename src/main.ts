@@ -3,7 +3,7 @@ import { CARDS, CHAMBERS, HPS, MODES, RATES, awards, damageOf, nextSeat, sides, 
 import { CARD_OUT, IMPACT, liftDelay } from './acts.ts'
 import { clock, later, setSpeed } from './clock.ts'
 import { GUNS } from './gun.ts'
-import { MAX_PLAYERS, hostRoom, joinRoom, leaveNet, net, send, type Msg } from './net.ts'
+import { MAX_PLAYERS, findRooms, hostRoom, joinRoom, leaveNet, net, send, setListed, type Msg, type RoomInfo } from './net.ts'
 import { FILTERS, RES } from './retro.ts'
 import { EMOTES, TEABAG, act, announce, closeRoom, openRoom, type View } from './room.ts'
 import { music, setMusic, sfx, sound, toggleMusic, toggleSound } from './sound.ts'
@@ -44,10 +44,31 @@ if (link) menu = 'join'
 const MENUS = {
   main: () => `<button class="main" data-do="multi">멀티하기</button><button data-do="solo">혼자하기</button>`,
   multi: () => `<button class="main" data-do="make">방 만들기</button><button data-do="join">방 들어가기</button><button class="back" data-do="back">뒤로</button>`,
-  join: () => `<form id="join">
+  join: () => `<section class="rooms" id="rooms" aria-live="polite">${roomsHtml()}</section><form id="join">
       <label>초대 코드<input id="code" maxlength="5" required autocomplete="off" placeholder="5글자" value="${esc(link)}"></label>
       <label>내 이름<input id="name" maxlength="8" required autocomplete="off" placeholder="8글자까지" value="${esc(myName)}"></label>
       <button class="main">들어가기</button></form><button class="back" data-do="back">뒤로</button>`,
+}
+let rooms: RoomInfo[] = [], seeking: 'on' | 'done' | 'fail' = 'done', stopSeek = () => {}
+function roomsHtml() {
+  const list = rooms.map((r) => `<button data-do="enter" data-code="${r.code}"><b>${esc(r.name)}의 방</b><span>${r.players}명${r.watchers ? `, 관람 ${r.watchers}명` : ''}</span><em class="${r.playing ? 'busy' : ''}">${r.playing ? '게임 중' : '대기 중'}</em></button>`).join('')
+  const empty = { on: '방을 찾는 중…', done: '지금 열린 공개 방이 없다', fail: '방 목록을 불러오지 못했다' }[seeking]
+  return `<h2>열린 방<button data-do="seek" ${seeking === 'on' ? 'disabled' : ''}>${seeking === 'on' ? '찾는 중…' : '새로고침'}</button></h2>${list ? `<div>${list}</div>` : `<p>${empty}</p>`}`
+}
+/** 공개된 방을 찾는다. 이름을 쓰는 중일 수 있으므로 목록 부분만 새로 그린다. */
+function seek() {
+  stopSeek()
+  rooms = []
+  seeking = 'on'
+  const draw = () => { const box = $('#rooms'); if (box) box.innerHTML = roomsHtml() }
+  stopSeek = findRooms((r) => { rooms.push(r); draw() }, (ok) => { seeking = ok ? 'done' : 'fail'; draw() })
+  draw()
+}
+function enter(code: string) {
+  if (busy) return
+  stopSeek()
+  setName((document.getElementById('name') as HTMLInputElement).value)
+  void connect(() => joinRoom(code), guestReady, home)
 }
 function home() {
   view = null
@@ -57,6 +78,7 @@ function home() {
   tension(null)
   stage.idle()
   app.innerHTML = `<main class="home"><h1>돌려돌려 <em>룰렛</em></h1><div class="menu">${MENUS[menu]()}</div><p class="note" role="status">${esc(note)}</p><p class="built">최신 업데이트 ${__BUILT__}</p></main>`
+  menu === 'join' ? seek() : stopSeek()
 }
 function go(to: typeof menu) {
   menu = to
@@ -117,10 +139,10 @@ function lobby(v: View) {
   const chars = `<div class="chars">${THEMES[v.theme].chars.map((c, i) => {
     const s = v.seats.find((x) => x.char === i)
     const who = !s ? '' : s.bot ? '봇' : esc(s.name)
-    return `<button data-do="char" data-n="${i}" style="--c:${c.color}" class="${s ? 'taken' : ''} ${s && s === mine ? 'mine' : ''}" ${s && !s.bot && s !== mine ? 'disabled' : ''}><b>${c.name}</b>${portrait(v.theme, i)}<span>${who || '비어 있음'}</span></button>`
+    return `<button data-do="char" data-n="${i}" style="--c:${c.color}" class="${!s ? '' : s.bot ? 'bot' : 'human'} ${s && s === mine ? 'mine' : ''}" ${s && !s.bot && s !== mine ? 'disabled' : ''}><b>${c.name}</b>${portrait(v.theme, i)}<span>${who || '비어 있음'}</span></button>`
   }).join('')}</div>`
   const maps = `<div class="maps" role="group">${THEMES.map((t, i) => `<button data-do="theme" data-n="${i}" aria-pressed="${i === v.theme}" ${lock} ><img src="${mapShots()[i]}" alt="" draggable="false"><b>${t.name}</b></button>`).join('')}</div>`
-  const invite = `<div class="invite"><span>${open ? `초대 코드 <b>${v.code}</b>` : busy ? '초대 코드를 만드는 중…' : '초대 코드를 만들지 못했다'}</span><button data-do="copy" ${open ? '' : 'disabled'}>초대 링크 복사</button></div>`
+  const invite = `<div class="invite"><span>${open ? `초대 코드 <b>${v.code}</b>` : busy ? '초대 코드를 만드는 중…' : '초대 코드를 만들지 못했다'}</span><button data-do="copy" ${open ? '' : 'disabled'}>초대 링크 복사</button></div>${host ? `<button class="listed" data-do="listed" aria-pressed="${net.listed}">방 목록에 ${net.listed ? '공개 중' : '비공개'}<small>${net.listed ? '누르면 숨긴다' : '누르면 공개한다'}</small></button>` : ''}`
   const start = !host ? '<p class="wait">방장이 시작하기를 기다리는 중</p>'
     : multi && !open ? `<button class="main" data-do="create" ${busy ? 'disabled' : ''}>${busy ? '방을 만드는 중…' : '다시 시도'}</button>`
     : `<button class="main" data-do="start" ${v.seats.length > 1 ? '' : 'disabled'}>${v.seats.length > 1 ? '게임 시작' : '친구를 기다리거나 봇을 넣어라'}</button>`
@@ -150,7 +172,7 @@ function lobby(v: View) {
 const layer = document.createElement('div'), dark = document.createElement('div')
 layer.id = 'emotes'
 /** 그림이 아니라 글자로 된 반응 */
-const wordy = (e: string) => (/[가-힣ㄱ-ㅎ]/.test(e) ? 'text' : '')
+const wordy = (e: string) => (/[가-힣ㄱ-ㅎㅏ-ㅣ?]/.test(e) ? 'text' : '')
 layer.innerHTML = `<nav aria-label="반응 보내기">${EMOTES.map((e, i) => `<button data-do="emote" data-n="${i}" aria-label="${i === TEABAG ? '티배깅' : e} 보내기" title="${i === TEABAG ? '티배깅' : e}" class="${wordy(e)}">${e}</button>`).join('')}<button class="open" data-do="emotes" aria-label="반응 고르기">💬</button></nav>`
 dark.id = 'dark'
 app.before(dark)
@@ -424,6 +446,9 @@ document.addEventListener('click', (e) => {
     case 'multi': return go('multi')
     case 'join': return go('join')
     case 'back': return go(menu === 'join' ? 'multi' : 'main')
+    case 'seek': return seek()
+    case 'enter': return enter(b.dataset.code!)
+    case 'listed': setListed(!net.listed); return announce()
     case 'solo': return room(false)
     case 'make': return room(true)
     case 'create': return void create()
@@ -459,8 +484,7 @@ document.addEventListener('submit', (e) => {
   e.preventDefault()
   const code = (document.getElementById('code') as HTMLInputElement).value.trim().toUpperCase()
   if (!code) return
-  setName((document.getElementById('name') as HTMLInputElement).value)
-  void connect(() => joinRoom(code), guestReady, home)
+  enter(code)
 })
 
 document.addEventListener('change', (e) => {

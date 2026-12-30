@@ -39,13 +39,13 @@ const TIME = { spin: 3600, next: 1600, choose: 15000, draw: 2700, aim: 9000, pul
 const STEP: Partial<Record<StepId, number>> = { reflect: 2800, power: 1900, soft: 2600, shield: 1900, hit: 1900, shard: 2900, buddy: 2600, vampire: 2300, swap: 3400, dice: 2700, insure: 2400, magnet: 2100, miss: 2300 }
 const BOT = { choose: 1500, aim: 2300, more: 1100 }
 /** 앞의 여섯 개는 봇도 쓴다. */
-export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏', '🖕', '🤬', '💩', '🤡', '🥱', '👎', 'ㅋㅋㅋ', '쫄?', '꺼져', '🍵']
+export const EMOTES = ['😂', '😱', '👏', '😭', '😡', '🙏', '🖕', '🤬', '💩', '🤡', '🥱', '👎', 'ㅋㅋㅋ', '쫄?', '꺼져', '🍵', '?', '???', 'ㄷㄷ', 'ㅠㅠ', 'ㅇㅈ', 'ㄲㅂ', '🤔', '👀', '😎', '💀', '🔥', '❤️']
 /** 캐릭터가 앉았다 일어났다 하는 티배깅 */
 export const TEABAG = EMOTES.indexOf('🍵')
 const EMOTE_GAP = 700
 
 let phase: Phase = 'lobby'
-let mode: Mode = 'wheel'
+let mode: Mode = 'order'
 let theme = 0, gun = 0, rate = 0, hp = MAX_HP, seq = 0, ms = 0, timer = 0
 let seats: Seat[] = []
 let g: Game | null = null
@@ -252,6 +252,7 @@ export function openRoom(name: string, bots: number, onView: (v: View) => void, 
   names.set(0, name)
   sit(0, name)
   for (let i = 0; i < bots; i++) addBot()
+  net.info = () => ({ name: names.get(0) ?? '', players: seats.filter((s) => !s.bot).length, watchers: view().watchers.length, playing: phase !== 'lobby' })
   net.onMessage = (from, m) => { if (from !== 0) act(from, m) }
   net.onLeave = (id) => {
     names.delete(id)
